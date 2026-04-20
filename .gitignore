@@ -1,0 +1,18 @@
+build/
+build-*/
+cmake-build-*/
+.cache/
+compile_commands.json
+*.o
+*.a
+*.so
+
+# generated test data
+data/
+*.jsonl
+*.log
+
+# editors
+.vscode/
+.idea/
+*.swp
