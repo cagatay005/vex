@@ -10,6 +10,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+option(VEX_BUILD_TESTS "Build unit tests" ON)
 option(VEX_SANITIZE "Build with address + undefined sanitizers" OFF)
 
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
@@ -25,3 +26,8 @@ if(VEX_SANITIZE)
 endif()
 
 add_subdirectory(src)
+
+if(VEX_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
