@@ -7,3 +7,10 @@ add_executable(vex_tests
 )
 target_link_libraries(vex_tests PRIVATE vex_core vex_warnings)
 add_test(NAME vex_tests COMMAND vex_tests)
+
+# CLI smoke tests
+add_test(NAME cli_count COMMAND vex count ${CMAKE_CURRENT_SOURCE_DIR}/data/sample.jsonl)
+set_tests_properties(cli_count PROPERTIES PASS_REGULAR_EXPRESSION "^5 ")
+
+add_test(NAME cli_count_missing_file COMMAND vex count /nonexistent/vex.jsonl)
+set_tests_properties(cli_count_missing_file PROPERTIES WILL_FAIL TRUE)

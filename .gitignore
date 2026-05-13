@@ -16,3 +16,7 @@ data/
 .vscode/
 .idea/
 *.swp
+
+# committed fixtures
+!tests/data/
+!tests/data/*.jsonl

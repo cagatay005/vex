@@ -1,0 +1,5 @@
+{"ts":"2026-12-21T08:00:00.003Z","level":"INFO","service":"auth","latency_ms":12.40,"status":200,"user_id":17,"msg":"user logged in"}
+{"ts":"2026-12-21T08:00:00.011Z","level":"ERROR","service":"billing","latency_ms":812.07,"status":502,"user_id":4410,"msg":"ERR_502 connection reset"}
+{"ts":"2026-12-21T08:00:00.016Z","level":"WARN","service":"search","latency_ms":431.90,"status":429,"user_id":903,"msg":"deprecated endpoint \"/v1/items\" used"}
+{"ts":"2026-12-21T08:00:00.024Z","level":"INFO","service":"gateway","latency_ms":3.75,"status":200,"user_id":1200,"msg":"cache hit"}
+{"ts":"2026-12-21T08:00:00.031Z","level":"ERROR","service":"auth","latency_ms":2100.00,"status":500,"user_id":17,"msg":"ERR_1337 timeout"}
