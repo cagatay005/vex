@@ -4,17 +4,17 @@ Her aşama küçük, test edilmiş commit'lerle ilerler. Bir aşama bitmeden son
 her aşamanın sonunda çalışan bir `vex` komutu vardır.
 
 ## Aşama 0 — İskelet
-- [ ] CMake projesi, derleyici uyarıları, sanitizer seçeneği
-- [ ] Bağımlılıksız küçük test altyapısı + CTest
-- [ ] GitHub Actions ile derleme ve test
+- [x] CMake projesi, derleyici uyarıları, sanitizer seçeneği
+- [x] Bağımlılıksız küçük test altyapısı + CTest
+- [x] GitHub Actions ile derleme ve test
 
 ## Aşama 1 — Sıfır kopya G/Ç ve SIMD satır tarama
-- [ ] `MappedFile`: `mmap` + `madvise` ile RAII dosya haritalama
-- [ ] Satır sonu sayma çekirdekleri: scalar, SSE2, AVX2
-- [ ] Çalışma anında CPU özelliği algılama ve çekirdek seçimi (dispatch)
-- [ ] `find_newline` + `LineIterator` (CRLF desteğiyle)
-- [ ] `vex count <dosya>` komutu
-- [ ] JSONL log üreteci ve ilk benchmark (`wc -l` ile karşılaştırma)
+- [x] `MappedFile`: `mmap` + `madvise` ile RAII dosya haritalama
+- [x] Satır sonu sayma çekirdekleri: scalar, SSE2, AVX2
+- [x] Çalışma anında CPU özelliği algılama ve çekirdek seçimi (dispatch)
+- [x] `find_newline` + `LineIterator` (CRLF desteğiyle)
+- [x] `vex count <dosya>` komutu
+- [x] JSONL log üreteci ve ilk benchmark (`wc -l` ile karşılaştırma)
 
 ## Aşama 2 — Sorgu dili
 - [ ] Lexer: anahtar kelimeler, tanımlayıcılar, sayı/metin sabitleri, `=~` operatörü
