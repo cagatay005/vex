@@ -1,0 +1,297 @@
+#include "vex/query/ast.hpp"
+
+#include <charconv>
+#include <cmath>
+
+namespace vex::query {
+
+std::string Expr::field_name() const {
+    std::string name;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (i > 0) {
+            name += '.';
+        }
+        name += path[i];
+    }
+    return name;
+}
+
+ExprPtr make_literal(Literal literal, std::size_t offset) {
+    auto e = std::make_unique<Expr>();
+    e->kind = ExprKind::Literal;
+    e->literal = std::move(literal);
+    e->offset = offset;
+    return e;
+}
+
+ExprPtr make_number(double value, std::size_t offset) {
+    Literal lit;
+    lit.kind = LiteralKind::Number;
+    lit.number = value;
+    return make_literal(std::move(lit), offset);
+}
+
+ExprPtr make_string(std::string text, std::size_t offset) {
+    Literal lit;
+    lit.kind = LiteralKind::String;
+    lit.text = std::move(text);
+    return make_literal(std::move(lit), offset);
+}
+
+ExprPtr make_field(std::vector<std::string> path, std::size_t offset) {
+    auto e = std::make_unique<Expr>();
+    e->kind = ExprKind::Field;
+    e->path = std::move(path);
+    e->offset = offset;
+    return e;
+}
+
+ExprPtr make_unary(UnaryOp op, ExprPtr operand, std::size_t offset) {
+    auto e = std::make_unique<Expr>();
+    e->kind = ExprKind::Unary;
+    e->unary_op = op;
+    e->lhs = std::move(operand);
+    e->offset = offset;
+    return e;
+}
+
+ExprPtr make_binary(BinaryOp op, ExprPtr lhs, ExprPtr rhs, std::size_t offset) {
+    auto e = std::make_unique<Expr>();
+    e->kind = ExprKind::Binary;
+    e->binary_op = op;
+    e->lhs = std::move(lhs);
+    e->rhs = std::move(rhs);
+    e->offset = offset;
+    return e;
+}
+
+ExprPtr make_aggregate(AggregateFunc func, ExprPtr arg, std::size_t offset) {
+    auto e = std::make_unique<Expr>();
+    e->kind = ExprKind::Aggregate;
+    e->func = func;
+    e->lhs = std::move(arg);
+    e->offset = offset;
+    return e;
+}
+
+ExprPtr clone(const Expr& expr) {
+    auto e = std::make_unique<Expr>();
+    e->kind = expr.kind;
+    e->offset = expr.offset;
+    e->literal = expr.literal;
+    e->path = expr.path;
+    e->unary_op = expr.unary_op;
+    e->binary_op = expr.binary_op;
+    e->func = expr.func;
+    if (expr.lhs) {
+        e->lhs = clone(*expr.lhs);
+    }
+    if (expr.rhs) {
+        e->rhs = clone(*expr.rhs);
+    }
+    return e;
+}
+
+const char* binary_op_name(BinaryOp op) noexcept {
+    switch (op) {
+    case BinaryOp::Add:
+        return "+";
+    case BinaryOp::Sub:
+        return "-";
+    case BinaryOp::Mul:
+        return "*";
+    case BinaryOp::Div:
+        return "/";
+    case BinaryOp::Eq:
+        return "=";
+    case BinaryOp::Ne:
+        return "!=";
+    case BinaryOp::Lt:
+        return "<";
+    case BinaryOp::Le:
+        return "<=";
+    case BinaryOp::Gt:
+        return ">";
+    case BinaryOp::Ge:
+        return ">=";
+    case BinaryOp::And:
+        return "AND";
+    case BinaryOp::Or:
+        return "OR";
+    case BinaryOp::Match:
+        return "=~";
+    case BinaryOp::NotMatch:
+        return "!~";
+    case BinaryOp::Contains:
+        return "CONTAINS";
+    case BinaryOp::Like:
+        return "LIKE";
+    }
+    return "?";
+}
+
+const char* aggregate_name(AggregateFunc func) noexcept {
+    switch (func) {
+    case AggregateFunc::Count:
+        return "COUNT";
+    case AggregateFunc::Sum:
+        return "SUM";
+    case AggregateFunc::Avg:
+        return "AVG";
+    case AggregateFunc::Min:
+        return "MIN";
+    case AggregateFunc::Max:
+        return "MAX";
+    }
+    return "?";
+}
+
+namespace {
+
+std::string number_text(double v) {
+    if (std::isfinite(v) && v == std::floor(v) && std::fabs(v) < 1e15) {
+        return std::to_string(static_cast<long long>(v));
+    }
+    char buf[64];
+    const auto res = std::to_chars(buf, buf + sizeof buf, v);
+    return std::string(buf, res.ptr);
+}
+
+std::string quote(const std::string& text) {
+    std::string out = "'";
+    for (char c : text) {
+        if (c == '\'') {
+            out += "''";
+        } else {
+            out += c;
+        }
+    }
+    return out + "'";
+}
+
+bool needs_backticks(const std::string& part) {
+    if (part.empty()) {
+        return true;
+    }
+    for (char c : part) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_';
+        if (!ok) {
+            return true;
+        }
+    }
+    return part[0] >= '0' && part[0] <= '9';
+}
+
+} // namespace
+
+std::string to_string(const Expr& expr) {
+    switch (expr.kind) {
+    case ExprKind::Literal:
+        switch (expr.literal.kind) {
+        case LiteralKind::Null:
+            return "NULL";
+        case LiteralKind::Bool:
+            return expr.literal.boolean ? "TRUE" : "FALSE";
+        case LiteralKind::Number:
+            return number_text(expr.literal.number);
+        case LiteralKind::String:
+            return quote(expr.literal.text);
+        }
+        break;
+    case ExprKind::Field: {
+        std::string out;
+        for (std::size_t i = 0; i < expr.path.size(); ++i) {
+            if (i > 0) {
+                out += '.';
+            }
+            out += needs_backticks(expr.path[i]) ? "`" + expr.path[i] + "`" : expr.path[i];
+        }
+        return out;
+    }
+    case ExprKind::Unary:
+        switch (expr.unary_op) {
+        case UnaryOp::Not:
+            return "(NOT " + to_string(*expr.lhs) + ")";
+        case UnaryOp::Negate:
+            return "(-" + to_string(*expr.lhs) + ")";
+        case UnaryOp::IsNull:
+            return "(" + to_string(*expr.lhs) + " IS NULL)";
+        case UnaryOp::IsNotNull:
+            return "(" + to_string(*expr.lhs) + " IS NOT NULL)";
+        }
+        break;
+    case ExprKind::Binary:
+        return "(" + to_string(*expr.lhs) + " " + binary_op_name(expr.binary_op) + " " +
+               to_string(*expr.rhs) + ")";
+    case ExprKind::Aggregate:
+        return std::string(aggregate_name(expr.func)) + "(" +
+               (expr.lhs ? to_string(*expr.lhs) : std::string("*")) + ")";
+    }
+    return "?";
+}
+
+std::string display_name(const SelectItem& item) {
+    if (!item.alias.empty()) {
+        return item.alias;
+    }
+    std::string text = to_string(*item.expr);
+    // Drop the outermost parentheses of a binary expression for readability.
+    if (item.expr->kind == ExprKind::Binary && text.size() >= 2) {
+        text = text.substr(1, text.size() - 2);
+    }
+    return text;
+}
+
+std::string to_string(const Query& query) {
+    std::string out = "SELECT ";
+    if (query.select_star) {
+        out += "*";
+    }
+    for (std::size_t i = 0; i < query.select.size(); ++i) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += to_string(*query.select[i].expr);
+        if (!query.select[i].alias.empty()) {
+            out += " AS " + query.select[i].alias;
+        }
+    }
+    out += " FROM " + quote(query.source);
+    if (!query.format.empty()) {
+        out += " FORMAT " + query.format;
+    }
+    if (!query.schema.empty()) {
+        out += " SCHEMA " + quote(query.schema);
+    }
+    if (query.where) {
+        out += " WHERE " + to_string(*query.where);
+    }
+    if (!query.group_by.empty()) {
+        out += " GROUP BY ";
+        for (std::size_t i = 0; i < query.group_by.size(); ++i) {
+            out += (i > 0 ? ", " : "") + to_string(*query.group_by[i]);
+        }
+    }
+    if (!query.order_by.empty()) {
+        out += " ORDER BY ";
+        for (std::size_t i = 0; i < query.order_by.size(); ++i) {
+            out += (i > 0 ? ", " : "") + to_string(*query.order_by[i].expr) +
+                   (query.order_by[i].descending ? " DESC" : "");
+        }
+    }
+    if (query.limit) {
+        out += " LIMIT " + std::to_string(*query.limit);
+    }
+    return out;
+}
+
+bool contains_aggregate(const Expr& expr) noexcept {
+    if (expr.kind == ExprKind::Aggregate) {
+        return true;
+    }
+    return (expr.lhs && contains_aggregate(*expr.lhs)) ||
+           (expr.rhs && contains_aggregate(*expr.rhs));
+}
+
+} // namespace vex::query

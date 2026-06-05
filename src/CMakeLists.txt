@@ -6,6 +6,8 @@ add_library(vex_core STATIC
   simd/dispatch.cpp
   query/lexer.cpp
   query/error.cpp
+  query/ast.cpp
+  query/parser.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(vex_core PRIVATE vex_warnings)
