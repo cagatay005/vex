@@ -1,0 +1,105 @@
+#include "test.hpp"
+
+#include "vex/query/error.hpp"
+#include "vex/query/parser.hpp"
+
+#include <string>
+
+using namespace vex::query;
+
+namespace {
+
+std::string roundtrip_expr(std::string_view text) { return to_string(*parse_expression(text)); }
+
+std::size_t error_offset(std::string_view text) {
+    try {
+        parse(text);
+    } catch (const QueryError& e) {
+        return e.offset();
+    }
+    return static_cast<std::size_t>(-1);
+}
+
+} // namespace
+
+TEST_CASE("parser: precedence of arithmetic and logic") {
+    CHECK_EQ(roundtrip_expr("a + b * c"), std::string("(a + (b * c))"));
+    CHECK_EQ(roundtrip_expr("(a + b) * c"), std::string("((a + b) * c)"));
+    CHECK_EQ(roundtrip_expr("a = 1 OR b = 2 AND c = 3"),
+             std::string("((a = 1) OR ((b = 2) AND (c = 3)))"));
+    CHECK_EQ(roundtrip_expr("NOT a = 1 AND b"), std::string("((NOT (a = 1)) AND b)"));
+    CHECK_EQ(roundtrip_expr("a - b - c"), std::string("((a - b) - c)"));
+    CHECK_EQ(roundtrip_expr("-x * 2"), std::string("((-x) * 2)"));
+    CHECK_EQ(roundtrip_expr("-3.5"), std::string("-3.5"));
+}
+
+TEST_CASE("parser: string operators and null checks") {
+    CHECK_EQ(roundtrip_expr("msg =~ 'ERR_[0-9]+'"), std::string("(msg =~ 'ERR_[0-9]+')"));
+    CHECK_EQ(roundtrip_expr("msg !~ \"x\""), std::string("(msg !~ 'x')"));
+    CHECK_EQ(roundtrip_expr("msg contains 'time'"), std::string("(msg CONTAINS 'time')"));
+    CHECK_EQ(roundtrip_expr("path NOT LIKE '/api/%'"),
+             std::string("(NOT (path LIKE '/api/%'))"));
+    CHECK_EQ(roundtrip_expr("user IS NOT NULL"), std::string("(user IS NOT NULL)"));
+    CHECK_EQ(roundtrip_expr("user is null"), std::string("(user IS NULL)"));
+}
+
+TEST_CASE("parser: field paths and aggregates") {
+    auto e = parse_expression("http.request.status");
+    CHECK(e->kind == ExprKind::Field);
+    CHECK_EQ(e->path.size(), std::size_t{3});
+    CHECK_EQ(e->field_name(), std::string("http.request.status"));
+    CHECK_EQ(roundtrip_expr("`odd key`.x"), std::string("`odd key`.x"));
+
+    CHECK_EQ(roundtrip_expr("count(*)"), std::string("COUNT(*)"));
+    CHECK_EQ(roundtrip_expr("Avg(latency_ms) / 1000"), std::string("(AVG(latency_ms) / 1000)"));
+    CHECK_THROWS(parse_expression("SUM(*)"));
+    CHECK_THROWS(parse_expression("SUM(MAX(x))"));
+    CHECK_THROWS(parse_expression("lower(x)"));
+}
+
+TEST_CASE("parser: full query") {
+    const Query q = parse("SELECT service, COUNT(*) AS n, AVG(latency_ms) "
+                          "FROM 'logs/app.jsonl' "
+                          "WHERE level = 'ERROR' AND msg =~ \"ERR_[0-9]+\" "
+                          "GROUP BY service ORDER BY n DESC, service LIMIT 10");
+    CHECK(!q.select_star);
+    CHECK_EQ(q.select.size(), std::size_t{3});
+    CHECK_EQ(q.select[1].alias, std::string("n"));
+    CHECK_EQ(display_name(q.select[2]), std::string("AVG(latency_ms)"));
+    CHECK_EQ(q.source, std::string("logs/app.jsonl"));
+    CHECK(q.where != nullptr);
+    CHECK_EQ(q.group_by.size(), std::size_t{1});
+    CHECK_EQ(q.order_by.size(), std::size_t{2});
+    CHECK(q.order_by[0].descending);
+    CHECK(!q.order_by[1].descending);
+    CHECK(q.limit.has_value());
+    CHECK_EQ(*q.limit, std::uint64_t{10});
+}
+
+TEST_CASE("parser: select star, format and schema") {
+    const Query q = parse("select * from 'x.bin' format BINARY schema 'x.schema' limit 3");
+    CHECK(q.select_star);
+    CHECK_EQ(q.format, std::string("binary"));
+    CHECK_EQ(q.schema, std::string("x.schema"));
+    CHECK_EQ(to_string(q), std::string("SELECT * FROM 'x.bin' FORMAT binary SCHEMA 'x.schema' LIMIT 3"));
+}
+
+TEST_CASE("parser: round trip is stable") {
+    const std::string text =
+        "SELECT level, COUNT(*) AS c FROM 'a.jsonl' WHERE ((status >= 500) OR (msg CONTAINS 'x')) "
+        "GROUP BY level ORDER BY c DESC LIMIT 5";
+    const std::string once = to_string(parse(text));
+    CHECK_EQ(to_string(parse(once)), once);
+}
+
+TEST_CASE("parser: errors point at the offending token") {
+    CHECK_EQ(error_offset("SELECT a FORM 'x'"), std::size_t{9});
+    CHECK_EQ(error_offset("SELECT FROM 'x'"), std::size_t{7});
+    CHECK_EQ(error_offset("SELECT a FROM x"), std::size_t{14});
+    CHECK_EQ(error_offset("SELECT a FROM 'x' WHERE"), std::size_t{23});
+    CHECK_EQ(error_offset("SELECT a FROM 'x' LIMIT -1"), std::size_t{24});
+    CHECK_EQ(error_offset("SELECT a FROM 'x' LIMIT 2.5"), std::size_t{24});
+    CHECK_EQ(error_offset("SELECT (a FROM 'x'"), std::size_t{10});
+    CHECK_EQ(error_offset("SELECT a FROM 'x' extra"), std::size_t{18});
+    CHECK_EQ(error_offset("SELECT a. FROM 'x'"), std::size_t{10});
+}
