@@ -183,3 +183,45 @@ TEST_CASE("json: parse_number matches from_chars exactly") {
     CHECK(!parse_number("abc", v));
     CHECK(!parse_number("1x", v));
 }
+
+TEST_CASE("json: random mutations never read out of bounds") {
+    // Run under -DVEX_SANITIZE=ON to make this meaningful.
+    const std::string base =
+        R"({"ts":"x","a":{"b":[1,2,{"c":"d\"e"}]},"level":"INFO","n":12.5,"msg":"hello \u00e7"})";
+    const std::string alphabet = "\"\\{}[]:, abc0-.e";
+    std::mt19937 rng(99);
+    FieldSet fields({{"level"}, {"a", "b"}, {"n"}, {"msg"}, {"zz"}});
+    Extractor extractor(fields);
+    std::vector<RawValue> out(fields.size());
+    for (int round = 0; round < 20000; ++round) {
+        std::string s = base;
+        const int edits = static_cast<int>(rng() % 4) + 1;
+        for (int k = 0; k < edits; ++k) {
+            const std::size_t at = rng() % s.size();
+            switch (rng() % 3) {
+            case 0:
+                s[at] = alphabet[rng() % alphabet.size()];
+                break;
+            case 1:
+                s.erase(at, 1);
+                break;
+            default:
+                s.resize(at);
+                break;
+            }
+            if (s.empty()) {
+                break;
+            }
+        }
+        // Copy into an exact-size heap buffer so ASan catches any overread.
+        std::vector<char> exact(s.begin(), s.end());
+        const auto status = extractor.extract(std::string_view(exact.data(), exact.size()), out.data());
+        for (const auto& v : out) {
+            if (v.type != ValueType::Missing) {
+                CHECK(v.raw.data() >= exact.data());
+                CHECK(v.raw.data() + v.raw.size() <= exact.data() + exact.size());
+            }
+        }
+        (void)status;
+    }
+}

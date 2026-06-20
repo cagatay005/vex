@@ -143,10 +143,10 @@ private:
                 return q;
             }
             escaped = true;
-            p = q + 2; // skip the escaped character
-            if (p > end) {
-                return nullptr;
+            if (end - q < 2) {
+                return nullptr; // backslash is the last byte
             }
+            p = q + 2; // skip the escaped character
         }
     }
 
