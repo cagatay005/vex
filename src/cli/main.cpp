@@ -1,4 +1,6 @@
 #include "vex/io/mapped_file.hpp"
+#include "vex/query/error.hpp"
+#include "vex/query/parser.hpp"
 #include "vex/scan/lines.hpp"
 #include "vex/simd/newline.hpp"
 
@@ -16,6 +18,7 @@ constexpr const char* kVersion = "0.1.0";
 void print_usage(std::FILE* out) {
     std::fputs("usage:\n"
                "  vex count [--stats] [--isa=scalar|sse2|avx2] <file>...\n"
+               "  vex explain \"<query>\"\n"
                "  vex cpu\n"
                "  vex --version\n",
                out);
@@ -101,6 +104,22 @@ int run_count(int argc, char** argv) {
     return status;
 }
 
+int run_explain(int argc, char** argv) {
+    if (argc != 3) {
+        print_usage(stderr);
+        return 2;
+    }
+    const std::string_view text = argv[2];
+    try {
+        const auto query = vex::query::parse(text);
+        std::printf("%s\n", vex::query::to_string(query).c_str());
+        return 0;
+    } catch (const vex::query::QueryError& e) {
+        std::fputs(vex::query::format_error(text, e).c_str(), stderr);
+        return 2;
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -121,6 +140,9 @@ int main(int argc, char** argv) {
         std::printf("detected: %s\nactive:   %s\n", vex::simd::isa_name(vex::simd::detect_isa()),
                     vex::simd::isa_name(vex::simd::active_isa()));
         return 0;
+    }
+    if (command == "explain") {
+        return run_explain(argc, argv);
     }
     if (command == "count") {
         return run_count(argc, argv);
