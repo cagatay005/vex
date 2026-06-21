@@ -12,6 +12,7 @@ add_library(vex_core STATIC
   json/scan_avx2.cpp
   exec/value.cpp
   exec/pattern.cpp
+  exec/planner.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(vex_core PRIVATE vex_warnings)
