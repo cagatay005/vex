@@ -13,6 +13,7 @@ add_library(vex_core STATIC
   exec/value.cpp
   exec/pattern.cpp
   exec/planner.cpp
+  exec/eval.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(vex_core PRIVATE vex_warnings)
