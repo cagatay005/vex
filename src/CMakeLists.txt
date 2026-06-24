@@ -16,6 +16,8 @@ add_library(vex_core STATIC
   exec/eval.cpp
   exec/aggregate.cpp
   exec/group_table.cpp
+  exec/row_engine.cpp
+  exec/executor.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(vex_core PRIVATE vex_warnings)

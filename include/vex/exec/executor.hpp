@@ -1,0 +1,64 @@
+#pragma once
+
+#include "vex/exec/aggregate.hpp"
+#include "vex/exec/group_table.hpp"
+#include "vex/exec/plan.hpp"
+#include "vex/exec/value.hpp"
+#include "vex/json/extract.hpp"
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vex::exec {
+
+enum class Engine { Row, Vector };
+
+const char* engine_name(Engine engine) noexcept;
+
+struct ExecOptions {
+    Engine engine = Engine::Row;
+    unsigned threads = 1; // 0 = one per hardware thread
+};
+
+struct ExecStats {
+    std::uint64_t bytes = 0;
+    std::uint64_t records = 0;   // lines (or binary records) looked at
+    std::uint64_t malformed = 0; // JSONL lines that were not objects or were broken
+    std::uint64_t matched = 0;   // records that passed WHERE
+};
+
+struct ResultTable {
+    std::vector<std::string> columns;
+    std::vector<std::vector<Cell>> rows;
+};
+
+// What one scan over a part of the input produces; partials of consecutive chunks
+// are merged in input order, so results do not depend on the number of threads.
+struct Partial {
+    ExecStats stats;
+    GroupTable groups;                       // aggregate queries
+    std::vector<std::vector<AggState>> aggs; // [group][aggregate]
+    std::vector<std::vector<Cell>> rows;     // projection queries, all output columns
+    bool stopped_early = false;              // LIMIT reached without ORDER BY
+};
+
+// Converts an extracted JSON value into a runtime value, unescaping into `scratch`.
+Value to_value(const json::RawValue& raw, std::string& scratch);
+
+// Scans `data` record by record with the reference (row-at-a-time) engine.
+void scan_rows(const Plan& plan, std::string_view data, Partial& out);
+
+// Merges `from` into `into` (`from` covers input that comes after `into`).
+void merge_partial(const Plan& plan, Partial& into, Partial&& from);
+
+// Turns a partial into the final table: evaluates aggregate outputs, sorts,
+// applies LIMIT and drops hidden columns.
+ResultTable finalize(const Plan& plan, Partial&& partial);
+
+// Runs a plan over the whole input.
+ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
+                    ExecStats& stats);
+
+} // namespace vex::exec
