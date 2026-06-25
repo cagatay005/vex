@@ -1,3 +1,6 @@
+#include "vex/exec/executor.hpp"
+#include "vex/exec/output.hpp"
+#include "vex/exec/plan.hpp"
 #include "vex/io/mapped_file.hpp"
 #include "vex/query/error.hpp"
 #include "vex/query/parser.hpp"
@@ -6,6 +9,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <string>
 #include <string_view>
@@ -13,23 +17,28 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.1.0";
+constexpr const char* kVersion = "0.4.0";
 
 void print_usage(std::FILE* out) {
-    std::fputs("usage:\n"
-               "  vex count [--stats] [--isa=scalar|sse2|avx2] <file>...\n"
-               "  vex explain \"<query>\"\n"
-               "  vex cpu\n"
-               "  vex --version\n",
-               out);
+    std::fputs(
+        "usage:\n"
+        "  vex [options] \"SELECT ... FROM 'file' [WHERE ...] [GROUP BY ...] ...\"\n"
+        "  vex explain [options] \"<query>\"\n"
+        "  vex count [--stats] [--isa=scalar|sse2|avx2] <file>...\n"
+        "  vex cpu\n"
+        "  vex --version\n"
+        "\n"
+        "options:\n"
+        "  -o, --output=table|csv|json|jsonl   result format (default: table)\n"
+        "  --format=jsonl|lines                input format (default: from FORMAT or extension)\n"
+        "  --engine=row|vector                 execution engine\n"
+        "  -j, --threads=N                     worker threads, 0 = all cores\n"
+        "  --isa=scalar|sse2|avx2              force a SIMD level\n"
+        "  --stats                             print scan statistics to stderr\n",
+        out);
 }
 
-struct CountOptions {
-    bool stats = false;
-    std::vector<std::string> files;
-};
-
-bool parse_isa_flag(std::string_view value) {
+bool parse_isa(std::string_view value) {
     using vex::simd::Isa;
     Isa isa;
     if (value == "scalar") {
@@ -43,42 +52,89 @@ bool parse_isa_flag(std::string_view value) {
     }
     const Isa got = vex::simd::set_active_isa(isa);
     if (got != isa) {
-        std::fprintf(stderr, "vex: %s not supported here, using %s\n",
-                     vex::simd::isa_name(isa), vex::simd::isa_name(got));
+        std::fprintf(stderr, "vex: %s not supported here, using %s\n", vex::simd::isa_name(isa),
+                     vex::simd::isa_name(got));
     }
     return true;
 }
 
-int run_count(int argc, char** argv) {
-    CountOptions options;
-    for (int i = 2; i < argc; ++i) {
+struct Options {
+    vex::exec::OutputFormat output = vex::exec::OutputFormat::Table;
+    vex::exec::ExecOptions exec;
+    vex::exec::PlanOptions plan;
+    bool stats = false;
+    std::vector<std::string> positional;
+};
+
+// Accepts "--name=value" and "--name value" (and the short form "-x value").
+bool take_value(int argc, char** argv, int& i, std::string_view arg, std::string_view name,
+                std::string_view short_name, std::string& value) {
+    if (arg.starts_with(name) && arg.size() > name.size() && arg[name.size()] == '=') {
+        value = std::string(arg.substr(name.size() + 1));
+        return true;
+    }
+    if (arg == name || (!short_name.empty() && arg == short_name)) {
+        if (i + 1 >= argc) {
+            throw std::runtime_error(std::string("missing value for ") + std::string(name));
+        }
+        value = argv[++i];
+        return true;
+    }
+    return false;
+}
+
+Options parse_options(int argc, char** argv, int first) {
+    Options o;
+    for (int i = first; i < argc; ++i) {
         const std::string_view arg = argv[i];
+        std::string value;
         if (arg == "--stats") {
-            options.stats = true;
-        } else if (arg.starts_with("--isa=")) {
-            if (!parse_isa_flag(arg.substr(6))) {
-                std::fprintf(stderr, "vex: unknown isa '%s'\n", argv[i] + 6);
-                return 2;
+            o.stats = true;
+        } else if (take_value(argc, argv, i, arg, "--output", "-o", value)) {
+            if (!vex::exec::parse_output_format(value, o.output)) {
+                throw std::runtime_error("unknown output format '" + value + "'");
             }
-        } else if (arg.starts_with("--")) {
-            std::fprintf(stderr, "vex: unknown option '%s'\n", argv[i]);
-            return 2;
+        } else if (take_value(argc, argv, i, arg, "--format", "", value)) {
+            o.plan.format = value;
+        } else if (take_value(argc, argv, i, arg, "--engine", "", value)) {
+            if (value == "row") {
+                o.exec.engine = vex::exec::Engine::Row;
+            } else if (value == "vector") {
+                o.exec.engine = vex::exec::Engine::Vector;
+            } else {
+                throw std::runtime_error("unknown engine '" + value + "'");
+            }
+        } else if (take_value(argc, argv, i, arg, "--threads", "-j", value)) {
+            char* end = nullptr;
+            const long n = std::strtol(value.c_str(), &end, 10);
+            if (end == value.c_str() || *end != '\0' || n < 0 || n > 1024) {
+                throw std::runtime_error("invalid thread count '" + value + "'");
+            }
+            o.exec.threads = static_cast<unsigned>(n);
+        } else if (take_value(argc, argv, i, arg, "--isa", "", value)) {
+            if (!parse_isa(value)) {
+                throw std::runtime_error("unknown isa '" + value + "'");
+            }
+        } else if (arg.size() > 1 && arg[0] == '-') {
+            throw std::runtime_error("unknown option '" + std::string(arg) + "'");
         } else {
-            options.files.emplace_back(arg);
+            o.positional.emplace_back(arg);
         }
     }
-    if (options.files.empty()) {
+    return o;
+}
+
+int run_count(const Options& o) {
+    if (o.positional.empty()) {
         print_usage(stderr);
         return 2;
     }
-
     using Clock = std::chrono::steady_clock;
     std::size_t total_lines = 0;
     std::size_t total_bytes = 0;
     int status = 0;
     const auto start = Clock::now();
-
-    for (const auto& path : options.files) {
+    for (const auto& path : o.positional) {
         try {
             const auto file = vex::io::MappedFile::open(path);
             const std::size_t lines = vex::scan::count_lines(file.view());
@@ -90,11 +146,10 @@ int run_count(int argc, char** argv) {
             status = 1;
         }
     }
-    if (options.files.size() > 1) {
+    if (o.positional.size() > 1) {
         std::printf("%zu total\n", total_lines);
     }
-
-    if (options.stats) {
+    if (o.stats) {
         const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
         const double gib = static_cast<double>(total_bytes) / (1024.0 * 1024.0 * 1024.0);
         std::fprintf(stderr, "isa=%s bytes=%zu time=%.3fms throughput=%.2fGiB/s\n",
@@ -104,20 +159,70 @@ int run_count(int argc, char** argv) {
     return status;
 }
 
-int run_explain(int argc, char** argv) {
-    if (argc != 3) {
+vex::exec::Plan plan_query(const std::string& text, const Options& o) {
+    const auto query = vex::query::parse(text);
+    return vex::exec::make_plan(query, o.plan);
+}
+
+int run_explain(const Options& o) {
+    if (o.positional.size() != 1) {
         print_usage(stderr);
         return 2;
     }
-    const std::string_view text = argv[2];
+    const std::string& text = o.positional[0];
     try {
         const auto query = vex::query::parse(text);
-        std::printf("%s\n", vex::query::to_string(query).c_str());
+        const auto plan = vex::exec::make_plan(query, o.plan);
+        std::printf("query:      %s\n%s", vex::query::to_string(query).c_str(),
+                    vex::exec::explain(plan).c_str());
+        std::printf("engine:     %s, isa=%s\n", vex::exec::engine_name(o.exec.engine),
+                    vex::simd::isa_name(vex::simd::active_isa()));
         return 0;
     } catch (const vex::query::QueryError& e) {
         std::fputs(vex::query::format_error(text, e).c_str(), stderr);
         return 2;
     }
+}
+
+int run_query(const Options& o) {
+    if (o.positional.size() != 1) {
+        print_usage(stderr);
+        return 2;
+    }
+    const std::string& text = o.positional[0];
+    vex::exec::Plan plan;
+    try {
+        plan = plan_query(text, o);
+    } catch (const vex::query::QueryError& e) {
+        std::fputs(vex::query::format_error(text, e).c_str(), stderr);
+        return 2;
+    }
+
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    const auto file = vex::io::MappedFile::open(plan.source);
+    vex::exec::ExecStats stats;
+    const auto result = vex::exec::execute(plan, file.view(), o.exec, stats);
+    const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
+
+    vex::exec::write_result(result, o.output, stdout);
+    if (stats.malformed > 0) {
+        std::fprintf(stderr, "vex: skipped %llu malformed line(s)\n",
+                     static_cast<unsigned long long>(stats.malformed));
+    }
+    if (o.stats) {
+        const double gib = static_cast<double>(stats.bytes) / (1024.0 * 1024.0 * 1024.0);
+        std::fprintf(stderr,
+                     "engine=%s isa=%s records=%llu matched=%llu bytes=%llu time=%.3fms "
+                     "throughput=%.2fGiB/s\n",
+                     vex::exec::engine_name(o.exec.engine),
+                     vex::simd::isa_name(vex::simd::active_isa()),
+                     static_cast<unsigned long long>(stats.records),
+                     static_cast<unsigned long long>(stats.matched),
+                     static_cast<unsigned long long>(stats.bytes), seconds * 1e3,
+                     seconds > 0 ? gib / seconds : 0.0);
+    }
+    return 0;
 }
 
 } // namespace
@@ -128,26 +233,33 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::string_view command = argv[1];
-    if (command == "--version") {
-        std::printf("vex %s\n", kVersion);
-        return 0;
+    try {
+        if (command == "--version") {
+            std::printf("vex %s\n", kVersion);
+            return 0;
+        }
+        if (command == "--help" || command == "-h") {
+            print_usage(stdout);
+            return 0;
+        }
+        if (command == "cpu") {
+            std::printf("detected: %s\nactive:   %s\n",
+                        vex::simd::isa_name(vex::simd::detect_isa()),
+                        vex::simd::isa_name(vex::simd::active_isa()));
+            return 0;
+        }
+        if (command == "count") {
+            return run_count(parse_options(argc, argv, 2));
+        }
+        if (command == "explain") {
+            return run_explain(parse_options(argc, argv, 2));
+        }
+        if (command == "query") {
+            return run_query(parse_options(argc, argv, 2));
+        }
+        return run_query(parse_options(argc, argv, 1));
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "vex: %s\n", e.what());
+        return 1;
     }
-    if (command == "--help" || command == "-h") {
-        print_usage(stdout);
-        return 0;
-    }
-    if (command == "cpu") {
-        std::printf("detected: %s\nactive:   %s\n", vex::simd::isa_name(vex::simd::detect_isa()),
-                    vex::simd::isa_name(vex::simd::active_isa()));
-        return 0;
-    }
-    if (command == "explain") {
-        return run_explain(argc, argv);
-    }
-    if (command == "count") {
-        return run_count(argc, argv);
-    }
-    std::fprintf(stderr, "vex: unknown command '%s'\n", argv[1]);
-    print_usage(stderr);
-    return 2;
 }
