@@ -7,6 +7,8 @@ add_executable(vex_tests
   test_lexer.cpp
   test_parser.cpp
   test_json.cpp
+  test_exec.cpp
+  test_output.cpp
 )
 target_link_libraries(vex_tests PRIVATE vex_core vex_warnings)
 add_test(NAME vex_tests COMMAND vex_tests)
