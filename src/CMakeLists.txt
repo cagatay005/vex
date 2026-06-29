@@ -19,13 +19,15 @@ add_library(vex_core STATIC
   exec/row_engine.cpp
   exec/executor.cpp
   exec/output.cpp
+  simd/memmem.cpp
+  simd/memmem_avx2.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(vex_core PRIVATE vex_warnings)
 
 # Only the AVX2 kernels get AVX2 codegen; the rest stays baseline x86-64 and
 # the right kernel is chosen at run time.
-set_source_files_properties(simd/newline_avx2.cpp json/scan_avx2.cpp PROPERTIES
+set_source_files_properties(simd/newline_avx2.cpp simd/memmem_avx2.cpp json/scan_avx2.cpp PROPERTIES
   COMPILE_OPTIONS "-mavx2;-mpopcnt;-mbmi")
 
 add_executable(vex cli/main.cpp)
