@@ -22,6 +22,7 @@ add_library(vex_core STATIC
   simd/memmem.cpp
   simd/memmem_avx2.cpp
   regex/parser.cpp
+  regex/nfa.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(vex_core PRIVATE vex_warnings)
