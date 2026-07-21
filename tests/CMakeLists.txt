@@ -9,6 +9,7 @@ add_executable(vex_tests
   test_json.cpp
   test_exec.cpp
   test_output.cpp
+  test_regex.cpp
 )
 target_link_libraries(vex_tests PRIVATE vex_core vex_warnings)
 add_test(NAME vex_tests COMMAND vex_tests)
