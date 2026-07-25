@@ -1,31 +1,29 @@
 #include "vex/exec/pattern.hpp"
 
-#include <regex>
+#include "vex/regex/regex.hpp"
+#include "vex/simd/memmem.hpp"
 
 namespace vex::exec {
 
 namespace {
 
-// Temporary backend: std::regex (ECMAScript). Replaced by vex's own engine.
-class StdRegexPattern final : public Pattern {
+class RegexPattern final : public Pattern {
 public:
-    explicit StdRegexPattern(std::string_view pattern) : source_(pattern) {
+    explicit RegexPattern(std::string_view pattern) {
         try {
-            re_ = std::regex(source_, std::regex::ECMAScript | std::regex::optimize);
-        } catch (const std::regex_error& e) {
-            throw PatternError(std::string("invalid regex: ") + e.what());
+            re_ = regex::Regex::compile(pattern);
+        } catch (const regex::RegexError& e) {
+            throw PatternError(std::string("invalid regex: ") + e.what() + " at offset " +
+                               std::to_string(e.offset()));
         }
     }
 
-    bool matches(std::string_view text) const override {
-        return std::regex_search(text.begin(), text.end(), re_);
-    }
+    bool matches(std::string_view text) const override { return re_.search(text); }
 
-    std::string describe() const override { return "std::regex /" + source_ + "/"; }
+    std::string describe() const override { return re_.describe(); }
 
 private:
-    std::string source_;
-    std::regex re_;
+    regex::Regex re_;
 };
 
 class ContainsPattern final : public Pattern {
@@ -33,7 +31,8 @@ public:
     explicit ContainsPattern(std::string_view needle) : needle_(needle) {}
 
     bool matches(std::string_view text) const override {
-        return text.find(needle_) != std::string_view::npos;
+        return simd::find_substring(text.data(), text.size(), needle_.data(), needle_.size()) !=
+               nullptr;
     }
 
     std::string describe() const override { return "substring '" + needle_ + "'"; }
@@ -80,11 +79,11 @@ std::string like_to_regex(std::string_view like) {
 }
 
 std::unique_ptr<Pattern> make_regex(std::string_view pattern) {
-    return std::make_unique<StdRegexPattern>(pattern);
+    return std::make_unique<RegexPattern>(pattern);
 }
 
 std::unique_ptr<Pattern> make_like(std::string_view like) {
-    return std::make_unique<StdRegexPattern>(like_to_regex(like));
+    return std::make_unique<RegexPattern>(like_to_regex(like));
 }
 
 std::unique_ptr<Pattern> make_contains(std::string_view needle) {
