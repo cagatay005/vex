@@ -26,6 +26,7 @@ add_library(vex_core STATIC
   regex/dfa.cpp
   regex/literal.cpp
   regex/regex.cpp
+  jit/x64_emitter.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(vex_core PRIVATE vex_warnings)
