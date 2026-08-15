@@ -1,6 +1,8 @@
 // Internal data structures of the regex engine. Exposed for tests and the JIT.
 #pragma once
 
+#include "vex/jit/x64_emitter.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -115,5 +117,10 @@ inline bool dfa_search(const Dfa& dfa, const unsigned char* p, std::size_t n) no
     }
     return dfa.accept_end[static_cast<std::size_t>(s)] != 0;
 }
+
+// Machine code for `int f(const unsigned char* p, const unsigned char* end)` that
+// returns dfa_search's answer. Empty if the code would exceed `max_code` bytes.
+std::vector<std::uint8_t> compile_dfa_x64(const Dfa& dfa, jit::CallingConvention cc,
+                                          std::size_t max_code);
 
 } // namespace vex::regex::detail
