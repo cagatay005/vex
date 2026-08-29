@@ -50,6 +50,9 @@ Value to_value(const json::RawValue& raw, std::string& scratch);
 // Scans `data` record by record with the reference (row-at-a-time) engine.
 void scan_rows(const Plan& plan, std::string_view data, Partial& out);
 
+// Same contract as scan_rows, with the batched (vectorized) engine.
+void scan_vector(const Plan& plan, std::string_view data, Partial& out);
+
 // Merges `from` into `into` (`from` covers input that comes after `into`).
 void merge_partial(const Plan& plan, Partial& into, Partial&& from);
 

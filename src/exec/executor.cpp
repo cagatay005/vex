@@ -120,9 +120,12 @@ ResultTable finalize(const Plan& plan, Partial&& partial) {
 
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats) {
-    (void)options;
     Partial partial;
-    scan_rows(plan, data, partial);
+    if (options.engine == Engine::Vector) {
+        scan_vector(plan, data, partial);
+    } else {
+        scan_rows(plan, data, partial);
+    }
     stats = partial.stats;
     return finalize(plan, std::move(partial));
 }
