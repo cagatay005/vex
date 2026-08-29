@@ -182,6 +182,14 @@ TEST_CASE("json: parse_number matches from_chars exactly") {
     CHECK(!parse_number("1.", v));
     CHECK(!parse_number("abc", v));
     CHECK(!parse_number("1x", v));
+    CHECK(!parse_number("nan", v));
+    CHECK(!parse_number("-inf", v));
+    CHECK(!parse_number("infinity", v));
+    CHECK(!parse_number("1e999", v));
+    CHECK(!parse_number("1e", v));
+    CHECK(!parse_number("+1", v));
+    CHECK(!parse_number("12345678901234567890x", v));
+    CHECK(parse_number("12345678901234567890e-5", v));
 }
 
 TEST_CASE("json: random mutations never read out of bounds") {

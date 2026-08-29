@@ -477,10 +477,49 @@ constexpr double kPow10[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
                              1e8,  1e9,  1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
                              1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
 
+// Validates the JSON number grammar first: from_chars alone would also accept
+// "nan", "inf" and "1.", which are not JSON numbers.
+bool is_json_number(std::string_view t) noexcept {
+    std::size_t i = 0;
+    const std::size_t n = t.size();
+    auto digits = [&] {
+        const std::size_t start = i;
+        while (i < n && t[i] >= '0' && t[i] <= '9') {
+            ++i;
+        }
+        return i > start;
+    };
+    if (i < n && t[i] == '-') {
+        ++i;
+    }
+    if (!digits()) {
+        return false;
+    }
+    if (i < n && t[i] == '.') {
+        ++i;
+        if (!digits()) {
+            return false;
+        }
+    }
+    if (i < n && (t[i] == 'e' || t[i] == 'E')) {
+        ++i;
+        if (i < n && (t[i] == '+' || t[i] == '-')) {
+            ++i;
+        }
+        if (!digits()) {
+            return false;
+        }
+    }
+    return i == n;
+}
+
 bool parse_number_slow(std::string_view text, double& out) noexcept {
+    if (!is_json_number(text)) {
+        return false;
+    }
     const char* begin = text.data();
     const char* end = begin + text.size();
-    const auto res = std::from_chars(begin, end, out);
+    const auto res = std::from_chars(begin, end, out); // out of range (1e999) fails
     return res.ec == std::errc{} && res.ptr == end;
 }
 
