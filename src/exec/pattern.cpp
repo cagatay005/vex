@@ -22,6 +22,8 @@ public:
 
     std::string describe() const override { return re_.describe(); }
 
+    std::string required_substring() const override { return re_.prefilter(); }
+
 private:
     regex::Regex re_;
 };
@@ -36,6 +38,8 @@ public:
     }
 
     std::string describe() const override { return "substring '" + needle_ + "'"; }
+
+    std::string required_substring() const override { return needle_; }
 
 private:
     std::string needle_;

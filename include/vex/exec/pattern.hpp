@@ -19,6 +19,9 @@ public:
     virtual bool matches(std::string_view text) const = 0;
     // One-line description for `vex explain`.
     virtual std::string describe() const = 0;
+    // Bytes that every matching text must contain (empty if unknown). Lets the
+    // vectorized engine reject whole lines before parsing them.
+    virtual std::string required_substring() const { return {}; }
 };
 
 // Regex with search semantics: true if the pattern matches anywhere in the text.

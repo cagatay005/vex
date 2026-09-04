@@ -1,6 +1,7 @@
 // Vectorized engine: records are processed in batches of 1024.
 //
-//  1. Split the batch into lines.
+//  1. Split the batch into lines; drop lines that lack a literal the WHERE clause
+//     requires (SIMD substring search, no JSON parsing; see line_filter.hpp).
 //  2. Extract only the fields the WHERE clause needs (lazy phase 1).
 //  3. Evaluate WHERE into bitmaps with three-valued logic (true / false / unknown).
 //     Numeric comparisons against constants run as AVX2 compares over a dense
@@ -12,6 +13,7 @@
 // still sees its values in input order.
 #include "vex/exec/eval.hpp"
 #include "vex/exec/executor.hpp"
+#include "vex/exec/line_filter.hpp"
 #include "vex/exec/vector_kernels.hpp"
 #include "vex/scan/lines.hpp"
 
@@ -156,7 +158,8 @@ public:
     VectorScanner(const Plan& plan, Partial& out)
         : plan_(plan), out_(out), slots_(plan.fields.size()), values_(kBatch * slots_),
           scratch_(kBatch * slots_), numbers_(kBatch * slots_), category_(kBatch * slots_),
-          numbers_ready_(slots_, 0), keys_(plan.group_keys.size()) {
+          numbers_ready_(slots_, 0), keys_(plan.group_keys.size()),
+          line_filter_(make_line_filter(plan)) {
         std::vector<char> in_filter(slots_, 0);
         if (plan.where) {
             collect_slots(*plan.where, in_filter);
@@ -230,6 +233,13 @@ private:
     bool process_batch() {
         std::fill(numbers_ready_.begin(), numbers_ready_.end(), 0);
         Bits valid = Bits::first(n_);
+        if (!line_filter_.empty()) {
+            for (std::size_t i = 0; i < n_; ++i) {
+                if (!line_filter_.may_match(lines_[i])) {
+                    valid.clear(i);
+                }
+            }
+        }
         if (plan_.format == SourceFormat::Jsonl) {
             valid = valid.minus(extract(*filter_extractor_, filter_slots_, valid));
         }
@@ -454,6 +464,7 @@ private:
     Bits valid_cache_;
     std::array<std::uint32_t, kBatch> group_{};
     std::vector<Value> keys_;
+    LineFilter line_filter_;
     EvalContext ctx_;
 };
 

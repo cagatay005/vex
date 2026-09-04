@@ -1,5 +1,7 @@
 #include "vex/exec/plan.hpp"
 
+#include "vex/exec/line_filter.hpp"
+
 #include "vex/query/error.hpp"
 
 #include <algorithm>
@@ -480,6 +482,10 @@ std::string explain(const Plan& plan) {
     }
     if (plan.where) {
         out += "filter:     " + to_string(*plan.where) + "\n";
+        const LineFilter lf = make_line_filter(plan);
+        if (!lf.empty()) {
+            out += "prefilter:  lines must contain " + describe(lf) + " (vector engine)\n";
+        }
     }
     if (plan.aggregate) {
         out += "group by:   ";

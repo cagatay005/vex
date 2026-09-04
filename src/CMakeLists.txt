@@ -32,6 +32,7 @@ add_library(vex_core STATIC
   exec/vector_kernels.cpp
   exec/vector_kernels_avx2.cpp
   exec/vector_engine.cpp
+  exec/line_filter.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(vex_core PRIVATE vex_warnings)
