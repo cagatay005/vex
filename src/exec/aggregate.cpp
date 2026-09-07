@@ -1,6 +1,81 @@
 #include "vex/exec/aggregate.hpp"
 
+#include <cmath>
+
 namespace vex::exec {
+
+void ExactSum::add(double x) {
+    naive_ += x;
+    if (!overflow_) {
+        add_exact(x);
+    }
+}
+
+void ExactSum::add_exact(double x) {
+    std::size_t i = 0;
+    for (std::size_t j = 0; j < partials_.size(); ++j) {
+        double y = partials_[j];
+        if (std::fabs(x) < std::fabs(y)) {
+            std::swap(x, y);
+        }
+        const double hi = x + y;
+        const double lo = y - (hi - x);
+        if (lo != 0.0) {
+            partials_[i++] = lo;
+        }
+        x = hi;
+    }
+    partials_.resize(i);
+    if (!std::isfinite(x)) {
+        overflow_ = true;
+        return;
+    }
+    if (x != 0.0) {
+        partials_.push_back(x);
+    }
+}
+
+void ExactSum::merge(const ExactSum& other) {
+    naive_ += other.naive_;
+    overflow_ = overflow_ || other.overflow_;
+    // The partials sum exactly to the other side's total, so adding them one by
+    // one gives the exact grand total.
+    for (std::size_t i = 0; i < other.partials_.size() && !overflow_; ++i) {
+        add_exact(other.partials_[i]);
+    }
+}
+
+double ExactSum::value() const {
+    if (overflow_) {
+        return naive_;
+    }
+    std::size_t n = partials_.size();
+    if (n == 0) {
+        return 0.0;
+    }
+    double hi = partials_[--n];
+    double lo = 0.0;
+    while (n > 0) {
+        const double x = hi;
+        const double y = partials_[--n];
+        hi = x + y;
+        const double yr = hi - x;
+        lo = y - yr;
+        if (lo != 0.0) {
+            break;
+        }
+    }
+    // Round half to even when the remaining partials push past a tie.
+    if (n > 0 && ((lo < 0.0 && partials_[n - 1] < 0.0) || (lo > 0.0 && partials_[n - 1] > 0.0))) {
+        const double y = lo * 2.0;
+        const double x = hi + y;
+        const double yr = x - hi;
+        if (y == yr) {
+            hi = x;
+        }
+    }
+    return hi;
+}
 
 void agg_update_number(AggregateFunc func, AggState& s, double x) {
     switch (func) {
@@ -10,7 +85,7 @@ void agg_update_number(AggregateFunc func, AggState& s, double x) {
     case AggregateFunc::Sum:
     case AggregateFunc::Avg:
         ++s.count;
-        add_compensated(s, x);
+        s.sum.add(x);
         return;
     case AggregateFunc::Min:
     case AggregateFunc::Max:
@@ -63,8 +138,7 @@ void agg_update(AggregateFunc func, AggState& s, const Value& v) {
 void agg_merge(AggregateFunc func, AggState& into, const AggState& from) {
     into.count += from.count;
     if (func == AggregateFunc::Sum || func == AggregateFunc::Avg) {
-        add_compensated(into, from.sum);
-        into.compensation += from.compensation;
+        into.sum.merge(from.sum);
         return;
     }
     if (func == AggregateFunc::Min || func == AggregateFunc::Max) {
@@ -105,13 +179,13 @@ Cell agg_finalize(AggregateFunc func, const AggState& s) {
     case AggregateFunc::Sum:
         if (s.count > 0) {
             c.type = Type::Number;
-            c.number = s.sum + s.compensation;
+            c.number = s.sum.value();
         }
         return c;
     case AggregateFunc::Avg:
         if (s.count > 0) {
             c.type = Type::Number;
-            c.number = (s.sum + s.compensation) / static_cast<double>(s.count);
+            c.number = s.sum.value() / static_cast<double>(s.count);
         }
         return c;
     case AggregateFunc::Min:

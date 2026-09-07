@@ -5,10 +5,28 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace vex::exec {
 
 using query::AggregateFunc;
+
+// Exactly rounded floating-point sum (Shewchuk's algorithm, as in Python's
+// math.fsum). The result does not depend on the order of additions, so SUM and AVG
+// are identical for every engine and thread count.
+class ExactSum {
+public:
+    void add(double x);
+    void merge(const ExactSum& other);
+    double value() const;
+
+private:
+    void add_exact(double x);
+
+    std::vector<double> partials_; // non-overlapping, increasing magnitude
+    bool overflow_ = false;        // an intermediate sum left the finite range
+    double naive_ = 0.0;           // used only after overflow
+};
 
 // Running state of one aggregate in one group.
 //  COUNT(*)  counts rows; COUNT(x) counts non-NULL x
@@ -16,8 +34,7 @@ using query::AggregateFunc;
 //  MIN, MAX  numeric order if any numeric value was seen, else byte order of strings
 struct AggState {
     std::uint64_t count = 0;
-    double sum = 0.0;          // Neumaier compensated sum
-    double compensation = 0.0; //   ... and its running error term
+    ExactSum sum;
     bool has_number = false;
     double min_number = 0.0;
     double max_number = 0.0;
@@ -25,16 +42,6 @@ struct AggState {
     std::string min_string;
     std::string max_string;
 };
-
-inline void add_compensated(AggState& s, double x) noexcept {
-    const double t = s.sum + x;
-    if ((s.sum >= 0 ? s.sum : -s.sum) >= (x >= 0 ? x : -x)) {
-        s.compensation += (s.sum - t) + x;
-    } else {
-        s.compensation += (x - t) + s.sum;
-    }
-    s.sum = t;
-}
 
 // COUNT(*) for one row.
 inline void agg_count_row(AggState& s) noexcept { ++s.count; }
