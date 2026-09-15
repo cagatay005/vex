@@ -160,6 +160,60 @@ TEST_CASE("engines: vector engine matches the row engine on random queries") {
     }
 }
 
+TEST_CASE("engines: results do not depend on the thread count") {
+    using vex::exec::Engine;
+    std::mt19937 rng(777);
+    for (int dataset = 0; dataset < 3; ++dataset) {
+        const std::string data = make_random_jsonl(rng, 2500 + dataset * 900);
+        for (int q = 0; q < 120; ++q) {
+            const std::string query = random_query(rng);
+            vex::exec::ExecStats base_stats;
+            const std::string base = vex::test::run_csv(query, data, Engine::Row, 1, &base_stats);
+            for (const unsigned threads : {2u, 3u, 7u}) {
+                for (const Engine engine : {Engine::Row, Engine::Vector}) {
+                    vex::exec::ExecStats stats;
+                    const std::string got = vex::test::run_csv(query, data, engine, threads, &stats);
+                    if (got != base || (query.find("LIMIT") == std::string::npos &&
+                                        stats.matched != base_stats.matched)) {
+                        CHECK_EQ(query + " threads=" + std::to_string(threads),
+                                 std::string("(differs from single-threaded row engine)"));
+                        CHECK_EQ(got, base);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("engines: split_lines makes line-aligned, covering chunks") {
+    using vex::exec::split_lines;
+    CHECK(split_lines("", 4).empty());
+    std::mt19937 rng(1);
+    for (int round = 0; round < 500; ++round) {
+        std::string data;
+        const int lines = static_cast<int>(rng() % 30);
+        for (int i = 0; i < lines; ++i) {
+            data += std::string(rng() % 9, 'x') + "\n";
+        }
+        if (rng() % 2) {
+            data += "tail";
+        }
+        const std::size_t parts = rng() % 10 + 1;
+        const auto chunks = split_lines(data, parts);
+        std::string joined;
+        for (std::size_t i = 0; i < chunks.size(); ++i) {
+            CHECK(!chunks[i].empty());
+            if (i + 1 < chunks.size()) {
+                CHECK(chunks[i].back() == '\n');
+            }
+            joined += std::string(chunks[i]);
+        }
+        CHECK(chunks.size() <= parts);
+        CHECK_EQ(joined, data);
+    }
+}
+
 TEST_CASE("engines: lines format and empty input") {
     using vex::exec::Engine;
     const std::string text = "GET /a 200\nPOST /b 500\n\nGET /c 404\r\nlast";

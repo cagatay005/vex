@@ -19,6 +19,7 @@ inline std::string run_csv(std::string_view query, std::string_view data,
     exec::ExecOptions options;
     options.engine = engine;
     options.threads = threads;
+    options.min_bytes_per_thread = 0; // let tiny test inputs use every thread
     exec::ExecStats stats;
     const auto table = exec::execute(plan, data, options, stats);
     if (stats_out != nullptr) {
