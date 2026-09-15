@@ -31,8 +31,8 @@ void print_usage(std::FILE* out) {
         "options:\n"
         "  -o, --output=table|csv|json|jsonl   result format (default: table)\n"
         "  --format=jsonl|lines                input format (default: from FORMAT or extension)\n"
-        "  --engine=row|vector                 execution engine\n"
-        "  -j, --threads=N                     worker threads, 0 = all cores\n"
+        "  --engine=row|vector                 execution engine (default: vector)\n"
+        "  -j, --threads=N                     worker threads (default 0 = all cores)\n"
         "  --isa=scalar|sse2|avx2              force a SIMD level\n"
         "  --stats                             print scan statistics to stderr\n",
         out);

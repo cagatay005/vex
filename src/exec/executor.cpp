@@ -3,6 +3,10 @@
 #include "vex/exec/eval.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <exception>
+#include <thread>
 
 namespace vex::exec {
 
@@ -118,16 +122,97 @@ ResultTable finalize(const Plan& plan, Partial&& partial) {
     return table;
 }
 
+std::vector<std::string_view> split_lines(std::string_view data, std::size_t parts) {
+    std::vector<std::string_view> out;
+    if (data.empty()) {
+        return out;
+    }
+    parts = std::max<std::size_t>(parts, 1);
+    std::size_t begin = 0;
+    for (std::size_t k = 1; k < parts && begin < data.size(); ++k) {
+        std::size_t cut = std::max(begin, data.size() / parts * k);
+        const void* nl = std::memchr(data.data() + cut, '\n', data.size() - cut);
+        if (nl == nullptr) {
+            break;
+        }
+        cut = static_cast<std::size_t>(static_cast<const char*>(nl) - data.data()) + 1;
+        if (cut > begin) {
+            out.push_back(data.substr(begin, cut - begin));
+            begin = cut;
+        }
+    }
+    if (begin < data.size()) {
+        out.push_back(data.substr(begin));
+    }
+    return out;
+}
+
+namespace {
+
+void scan_with(const Plan& plan, Engine engine, std::string_view data, Partial& out) {
+    if (engine == Engine::Vector) {
+        scan_vector(plan, data, out);
+    } else {
+        scan_rows(plan, data, out);
+    }
+}
+
+} // namespace
+
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats) {
-    Partial partial;
-    if (options.engine == Engine::Vector) {
-        scan_vector(plan, data, partial);
-    } else {
-        scan_rows(plan, data, partial);
+    unsigned threads = options.threads;
+    if (threads == 0) {
+        threads = std::max(1u, std::thread::hardware_concurrency());
     }
-    stats = partial.stats;
-    return finalize(plan, std::move(partial));
+    if (options.min_bytes_per_thread > 0) {
+        const std::size_t by_size = data.size() / options.min_bytes_per_thread;
+        threads = static_cast<unsigned>(std::max<std::size_t>(1, std::min<std::size_t>(threads, by_size)));
+    }
+
+    Partial total;
+    if (threads <= 1) {
+        scan_with(plan, options.engine, data, total);
+    } else {
+        // More chunks than threads, so a slow chunk does not hold everyone up.
+        const std::vector<std::string_view> chunks = split_lines(data, std::size_t{threads} * 4);
+        std::vector<Partial> partials(chunks.size());
+        std::atomic<std::size_t> next{0};
+        std::exception_ptr error;
+        std::atomic<bool> failed{false};
+        auto worker = [&] {
+            while (!failed.load(std::memory_order_relaxed)) {
+                const std::size_t i = next.fetch_add(1);
+                if (i >= chunks.size()) {
+                    return;
+                }
+                try {
+                    scan_with(plan, options.engine, chunks[i], partials[i]);
+                } catch (...) {
+                    if (!failed.exchange(true)) {
+                        error = std::current_exception();
+                    }
+                    return;
+                }
+            }
+        };
+        std::vector<std::thread> pool;
+        for (unsigned t = 1; t < threads; ++t) {
+            pool.emplace_back(worker);
+        }
+        worker();
+        for (auto& th : pool) {
+            th.join();
+        }
+        if (error) {
+            std::rethrow_exception(error);
+        }
+        for (auto& p : partials) {
+            merge_partial(plan, total, std::move(p));
+        }
+    }
+    stats = total.stats;
+    return finalize(plan, std::move(total));
 }
 
 } // namespace vex::exec

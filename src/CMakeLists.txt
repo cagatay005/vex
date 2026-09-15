@@ -35,7 +35,8 @@ add_library(vex_core STATIC
   exec/line_filter.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(vex_core PRIVATE vex_warnings)
+find_package(Threads REQUIRED)
+target_link_libraries(vex_core PUBLIC Threads::Threads PRIVATE vex_warnings)
 
 # Only the AVX2 kernels get AVX2 codegen; the rest stays baseline x86-64 and
 # the right kernel is chosen at run time.

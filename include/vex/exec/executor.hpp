@@ -18,8 +18,9 @@ enum class Engine { Row, Vector };
 const char* engine_name(Engine engine) noexcept;
 
 struct ExecOptions {
-    Engine engine = Engine::Row;
-    unsigned threads = 1; // 0 = one per hardware thread
+    Engine engine = Engine::Vector;
+    unsigned threads = 0;                        // 0 = one per hardware thread
+    std::size_t min_bytes_per_thread = 1 << 20; // smaller inputs use fewer threads
 };
 
 struct ExecStats {
@@ -60,7 +61,13 @@ void merge_partial(const Plan& plan, Partial& into, Partial&& from);
 // applies LIMIT and drops hidden columns.
 ResultTable finalize(const Plan& plan, Partial&& partial);
 
-// Runs a plan over the whole input.
+// Splits `data` into at most `parts` pieces that end right after a '\n' (the last
+// one at the end of data). Pieces are never empty unless data is.
+std::vector<std::string_view> split_lines(std::string_view data, std::size_t parts);
+
+// Runs a plan over the whole input. With several threads the input is split into
+// line-aligned chunks scanned in parallel; partial results are merged in input
+// order, so the output is the same for every thread count.
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats);
 
