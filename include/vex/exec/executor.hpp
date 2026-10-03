@@ -48,6 +48,9 @@ struct Partial {
 // Converts an extracted JSON value into a runtime value, unescaping into `scratch`.
 Value to_value(const json::RawValue& raw, std::string& scratch);
 
+// Reads one field of a binary record; NaN becomes NULL.
+Value binary_value(const char* record, const BinaryField& field);
+
 // Scans `data` record by record with the reference (row-at-a-time) engine.
 void scan_rows(const Plan& plan, std::string_view data, Partial& out);
 
@@ -64,6 +67,11 @@ ResultTable finalize(const Plan& plan, Partial&& partial);
 // Splits `data` into at most `parts` pieces that end right after a '\n' (the last
 // one at the end of data). Pieces are never empty unless data is.
 std::vector<std::string_view> split_lines(std::string_view data, std::size_t parts);
+
+// Splits fixed-size records into at most `parts` pieces on record boundaries; a
+// trailing partial record stays in the last piece.
+std::vector<std::string_view> split_records(std::string_view data, std::size_t record_size,
+                                            std::size_t parts);
 
 // Runs a plan over the whole input. With several threads the input is split into
 // line-aligned chunks scanned in parallel; partial results are merged in input

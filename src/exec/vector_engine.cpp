@@ -180,10 +180,20 @@ public:
         filter_extractor_ = std::make_unique<json::Extractor>(*filter_set_);
         rest_extractor_ = std::make_unique<json::Extractor>(*rest_set_);
         raw_.resize(slots_ + 1);
+        if (plan.format == SourceFormat::Binary) {
+            for (const auto& path : plan.fields) {
+                binary_fields_.push_back(&plan.schema.fields[static_cast<std::size_t>(
+                    schema_index(plan.schema, path[0]))]);
+            }
+        }
     }
 
     void run(std::string_view data) {
         out_.stats.bytes += data.size();
+        if (plan_.format == SourceFormat::Binary) {
+            run_binary(data);
+            return;
+        }
         scan::LineReader reader(data);
         while (true) {
             n_ = 0;
@@ -206,6 +216,29 @@ public:
     }
 
 private:
+    void run_binary(std::string_view data) {
+        const std::size_t size = plan_.schema.record_size;
+        const std::size_t count = data.size() / size;
+        if (data.size() % size != 0) {
+            ++out_.stats.malformed;
+        }
+        for (std::size_t first = 0; first < count; first += kBatch) {
+            n_ = std::min(kBatch, count - first);
+            for (std::size_t i = 0; i < n_; ++i) {
+                const char* record = data.data() + (first + i) * size;
+                lines_[i] = std::string_view(record, size);
+                for (std::size_t s = 0; s < slots_; ++s) {
+                    value(i, s) = binary_value(record, *binary_fields_[s]);
+                }
+            }
+            out_.stats.records += n_;
+            if (!process_batch()) {
+                out_.stopped_early = true;
+                return;
+            }
+        }
+    }
+
     Value& value(std::size_t row, std::size_t slot) { return values_[row * slots_ + slot]; }
 
     // Extracts `slots` (via `extractor`) for the rows in `rows`; returns the rows
@@ -465,6 +498,7 @@ private:
     std::array<std::uint32_t, kBatch> group_{};
     std::vector<Value> keys_;
     LineFilter line_filter_;
+    std::vector<const BinaryField*> binary_fields_;
     EvalContext ctx_;
 };
 

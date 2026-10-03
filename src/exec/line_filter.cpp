@@ -48,8 +48,8 @@ void add(LineFilter& f, const Node& subject, std::string literal) {
 
 LineFilter make_line_filter(const Plan& plan) {
     LineFilter f;
-    if (!plan.where) {
-        return f;
+    if (!plan.where || plan.format == SourceFormat::Binary) {
+        return f; // binary records have no text to search
     }
     std::vector<const Node*> parts;
     conjuncts(*plan.where, parts);

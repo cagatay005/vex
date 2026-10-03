@@ -147,6 +147,26 @@ std::vector<std::string_view> split_lines(std::string_view data, std::size_t par
     return out;
 }
 
+std::vector<std::string_view> split_records(std::string_view data, std::size_t record_size,
+                                            std::size_t parts) {
+    std::vector<std::string_view> out;
+    if (data.empty()) {
+        return out;
+    }
+    const std::size_t records = data.size() / record_size;
+    parts = std::max<std::size_t>(1, std::min(parts, std::max<std::size_t>(records, 1)));
+    std::size_t begin = 0;
+    for (std::size_t k = 1; k < parts; ++k) {
+        const std::size_t cut = records * k / parts * record_size;
+        if (cut > begin) {
+            out.push_back(data.substr(begin, cut - begin));
+            begin = cut;
+        }
+    }
+    out.push_back(data.substr(begin));
+    return out;
+}
+
 namespace {
 
 void scan_with(const Plan& plan, Engine engine, std::string_view data, Partial& out) {
@@ -175,7 +195,11 @@ ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& 
         scan_with(plan, options.engine, data, total);
     } else {
         // More chunks than threads, so a slow chunk does not hold everyone up.
-        const std::vector<std::string_view> chunks = split_lines(data, std::size_t{threads} * 4);
+        const std::size_t parts = std::size_t{threads} * 4;
+        const std::vector<std::string_view> chunks =
+            plan.format == SourceFormat::Binary
+                ? split_records(data, plan.schema.record_size, parts)
+                : split_lines(data, parts);
         std::vector<Partial> partials(chunks.size());
         std::atomic<std::size_t> next{0};
         std::exception_ptr error;

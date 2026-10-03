@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vex/exec/pattern.hpp"
+#include "vex/exec/schema.hpp"
 #include "vex/exec/value.hpp"
 #include "vex/query/ast.hpp"
 
@@ -68,8 +69,9 @@ struct SortKey {
 struct Plan {
     std::string source;
     SourceFormat format = SourceFormat::Jsonl;
+    BinarySchema schema; // binary sources only
 
-    // Field slots read from each record.
+    // Field slots read from each record (for binary sources: schema field names).
     std::vector<std::vector<std::string>> fields;
     std::vector<std::string> field_names;
 

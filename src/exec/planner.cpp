@@ -108,6 +108,10 @@ Op binary_to_op(BinaryOp op) {
     return Op::Eq;
 }
 
+query::ExprPtr make_field_expr(const std::vector<std::string>& path) {
+    return query::make_field(path);
+}
+
 const Expr* find_aggregate(const Expr& e) {
     if (e.kind == ExprKind::Aggregate) {
         return &e;
@@ -126,7 +130,12 @@ public:
         plan_.source = q.source;
         plan_.format = resolve_format(q, options);
         if (plan_.format == SourceFormat::Binary) {
-            throw QueryError("binary sources are not supported yet", 0);
+            const std::string schema_path = q.schema.empty() ? q.source + ".schema" : q.schema;
+            try {
+                plan_.schema = load_schema(schema_path);
+            } catch (const SchemaError& e) {
+                throw QueryError(e.what(), 0);
+            }
         }
     }
 
@@ -177,6 +186,14 @@ public:
 
 private:
     void add_star_columns() {
+        if (plan_.format == SourceFormat::Binary) {
+            for (const auto& f : plan_.schema.fields) {
+                plan_.outputs.push_back(field_node({f.name}, 0));
+                plan_.column_names.push_back(f.name);
+                select_texts_.push_back(f.name);
+            }
+            return;
+        }
         plan_.outputs.push_back(make_node(Op::RawLine));
         plan_.column_names.push_back("_line");
         select_texts_.push_back("_line");
@@ -229,6 +246,13 @@ private:
     NodePtr field_node(const std::vector<std::string>& path, std::size_t offset) {
         if (path.size() == 1 && path[0] == "_line" && plan_.format != SourceFormat::Binary) {
             return make_node(Op::RawLine);
+        }
+        if (plan_.format == SourceFormat::Binary) {
+            if (path.size() != 1 || schema_index(plan_.schema, path[0]) < 0) {
+                throw QueryError("field '" + query::to_string(*make_field_expr(path)) +
+                                     "' is not in the binary schema",
+                                 offset);
+            }
         }
         if (plan_.format == SourceFormat::Lines) {
             if (path.size() == 1 && path[0] == "line") {
@@ -472,6 +496,10 @@ Plan make_plan(const query::Query& query, const PlanOptions& options) {
 std::string explain(const Plan& plan) {
     std::string out;
     out += "source:     '" + plan.source + "' (" + format_name(plan.format) + ")\n";
+    if (plan.format == SourceFormat::Binary) {
+        out += "schema:     " + std::to_string(plan.schema.fields.size()) + " fields, " +
+               std::to_string(plan.schema.record_size) + " bytes per record\n";
+    }
     if (!plan.fields.empty()) {
         out += "fields:     ";
         for (std::size_t i = 0; i < plan.field_names.size(); ++i) {

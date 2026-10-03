@@ -2,7 +2,10 @@
 // The vectorized engine is tested against it.
 #include "vex/exec/eval.hpp"
 #include "vex/exec/executor.hpp"
+#include "vex/exec/schema.hpp"
 #include "vex/scan/lines.hpp"
+
+#include <cmath>
 
 namespace vex::exec {
 
@@ -33,6 +36,11 @@ Value to_value(const json::RawValue& raw, std::string& scratch) {
     return Value::null();
 }
 
+Value binary_value(const char* record, const BinaryField& field) {
+    const double x = read_field(record, field);
+    return std::isnan(x) ? Value::null() : Value::of_number(x); // NaN reads as NULL
+}
+
 namespace {
 
 class RowScanner {
@@ -42,10 +50,20 @@ public:
           raw_(plan.fields.size()), fields_(plan.fields.size()), scratch_(plan.fields.size()),
           keys_(plan.group_keys.size()) {
         ctx_.fields = fields_.data();
+        if (plan.format == SourceFormat::Binary) {
+            for (const auto& path : plan.fields) {
+                binary_fields_.push_back(&plan.schema.fields[static_cast<std::size_t>(
+                    schema_index(plan.schema, path[0]))]);
+            }
+        }
     }
 
     void run(std::string_view data) {
         out_.stats.bytes += data.size();
+        if (plan_.format == SourceFormat::Binary) {
+            run_binary(data);
+            return;
+        }
         scan::LineReader reader(data);
         std::string_view line;
         while (reader.next(line)) {
@@ -68,6 +86,31 @@ public:
     }
 
 private:
+    void run_binary(std::string_view data) {
+        const std::size_t size = plan_.schema.record_size;
+        const std::size_t count = data.size() / size;
+        if (data.size() % size != 0) {
+            ++out_.stats.malformed; // trailing partial record
+        }
+        for (std::size_t r = 0; r < count; ++r) {
+            const char* record = data.data() + r * size;
+            ++out_.stats.records;
+            for (std::size_t i = 0; i < binary_fields_.size(); ++i) {
+                fields_[i] = binary_value(record, *binary_fields_[i]);
+            }
+            if (plan_.where && !passes(*plan_.where, ctx_)) {
+                continue;
+            }
+            ++out_.stats.matched;
+            if (plan_.aggregate) {
+                accumulate();
+            } else if (!project()) {
+                out_.stopped_early = true;
+                return;
+            }
+        }
+    }
+
     bool load(std::string_view line) {
         if (plan_.format != SourceFormat::Jsonl) {
             return true;
@@ -124,6 +167,7 @@ private:
     std::vector<Value> fields_;
     std::vector<std::string> scratch_;
     std::vector<Value> keys_;
+    std::vector<const BinaryField*> binary_fields_;
     EvalContext ctx_;
 };
 
