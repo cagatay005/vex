@@ -3,6 +3,7 @@
 #include "vex/jit/exec_memory.hpp"
 #include "vex/jit/x64_emitter.hpp"
 #include "vex/regex/regex.hpp"
+#include "vex/util/platform.hpp"
 
 #include <random>
 #include <string>
@@ -59,7 +60,7 @@ TEST_CASE("jit: unbound label is an error") {
     CHECK_THROWS(e.finish());
 }
 
-#if defined(__x86_64__)
+#if VEX_X86_64
 TEST_CASE("jit: emitted function runs") {
     // returns 1 if the input is non-empty and its first byte is below 'm'
     Emitter e;

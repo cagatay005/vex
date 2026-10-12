@@ -3,6 +3,7 @@
 #include "vex/jit/exec_memory.hpp"
 #include "vex/regex/internal.hpp"
 #include "vex/simd/memmem.hpp"
+#include "vex/util/platform.hpp"
 
 #include <cstdlib>
 
@@ -26,7 +27,7 @@ namespace {
 constexpr std::size_t kMaxJitCode = 4 << 20;
 
 bool jit_allowed(const CompileOptions& options) {
-#if defined(__x86_64__) || defined(_M_X64)
+#if VEX_X86_64
     const char* env = std::getenv("VEX_JIT");
     return options.use_jit && !(env != nullptr && env[0] == '0');
 #else

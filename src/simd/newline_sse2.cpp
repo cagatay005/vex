@@ -1,5 +1,6 @@
 // SSE2 is part of the x86-64 baseline, so this file needs no extra flags.
 #include "vex/simd/newline.hpp"
+#include "vex/util/platform.hpp"
 
 #include <cstdint>
 #include <emmintrin.h>
@@ -42,7 +43,7 @@ const char* find_newline_sse2(const char* begin, const char* end) noexcept {
         const auto mask =
             static_cast<std::uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(chunk, newline)));
         if (mask != 0) {
-            return p + __builtin_ctz(mask);
+            return p + util::ctz32(mask);
         }
     }
     for (; p < end; ++p) {

@@ -1,4 +1,5 @@
 #include "vex/simd/newline.hpp"
+#include "vex/util/platform.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -14,7 +15,7 @@ constexpr std::uint64_t kLow7 = 0x7F7F7F7F7F7F7F7FULL;
 // a byte's high bit survives in `marks` only if all 8 bits of the byte were zero.
 inline unsigned zero_bytes(std::uint64_t x) noexcept {
     const std::uint64_t marks = ~(((x & kLow7) + kLow7) | x | kLow7);
-    return static_cast<unsigned>(__builtin_popcountll(marks));
+    return static_cast<unsigned>(util::popcount64(marks));
 }
 
 } // namespace

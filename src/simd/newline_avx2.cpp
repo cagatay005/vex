@@ -2,6 +2,7 @@
 // code: an AVX2-compiled copy of a shared inline function could be picked by the
 // linker and then run on a CPU without AVX2.
 #include "vex/simd/newline.hpp"
+#include "vex/util/platform.hpp"
 
 #include <cstdint>
 #include <immintrin.h>
@@ -46,7 +47,7 @@ std::size_t count_newlines_avx2(const char* data, std::size_t size) noexcept {
     if (i + 32 <= size) {
         const auto mask =
             static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(load(data + i), newline)));
-        count += static_cast<std::size_t>(__builtin_popcount(mask));
+        count += static_cast<std::size_t>(util::popcount32(mask));
         i += 32;
     }
     for (; i < size; ++i) {
@@ -66,14 +67,14 @@ const char* find_newline_avx2(const char* begin, const char* end) noexcept {
             const auto mask_lo = static_cast<std::uint32_t>(_mm256_movemask_epi8(lo));
             const auto mask_hi = static_cast<std::uint32_t>(_mm256_movemask_epi8(hi));
             const std::uint64_t mask = (static_cast<std::uint64_t>(mask_hi) << 32) | mask_lo;
-            return p + __builtin_ctzll(mask);
+            return p + util::ctz64(mask);
         }
     }
     if (end - p >= 32) {
         const auto mask =
             static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(load(p), newline)));
         if (mask != 0) {
-            return p + __builtin_ctz(mask);
+            return p + util::ctz32(mask);
         }
         p += 32;
     }

@@ -1,4 +1,5 @@
 #include "vex/regex/internal.hpp"
+#include "vex/util/platform.hpp"
 #include "vex/regex/regex.hpp"
 
 #include <algorithm>
@@ -518,7 +519,7 @@ private:
     static int count(const ByteSet& s) {
         int n = 0;
         for (const auto w : s.bits) {
-            n += __builtin_popcountll(w);
+            n += util::popcount64(w);
         }
         return n;
     }

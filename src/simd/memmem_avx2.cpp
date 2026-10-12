@@ -1,5 +1,6 @@
 // Compiled with -mavx2; see newline_avx2.cpp for why no std:: code lives here.
 #include "vex/simd/memmem.hpp"
+#include "vex/util/platform.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -35,7 +36,7 @@ const char* find_substring_avx2(const char* hay, std::size_t n, const char* need
                                             _mm256_cmpeq_epi8(block_last, last));
         auto mask = static_cast<std::uint32_t>(_mm256_movemask_epi8(eq));
         while (mask != 0) {
-            const unsigned bit = static_cast<unsigned>(__builtin_ctz(mask));
+            const unsigned bit = static_cast<unsigned>(util::ctz32(mask));
             if (std::memcmp(hay + i + bit + 1, needle + 1, m - 2) == 0) {
                 return hay + i + bit;
             }

@@ -12,6 +12,7 @@
 // Results are identical to the row engine (the reference): every aggregate state
 // still sees its values in input order.
 #include "vex/exec/eval.hpp"
+#include "vex/util/platform.hpp"
 #include "vex/exec/executor.hpp"
 #include "vex/exec/line_filter.hpp"
 #include "vex/exec/vector_kernels.hpp"
@@ -71,7 +72,7 @@ struct Bits {
     std::size_t count() const noexcept {
         std::size_t n = 0;
         for (const auto x : w) {
-            n += static_cast<std::size_t>(__builtin_popcountll(x));
+            n += static_cast<std::size_t>(util::popcount64(x));
         }
         return n;
     }
@@ -89,7 +90,7 @@ struct Bits {
         for (std::size_t i = 0; i < kWords; ++i) {
             std::uint64_t x = w[i];
             while (x != 0) {
-                const auto bit = static_cast<std::size_t>(__builtin_ctzll(x));
+                const auto bit = static_cast<std::size_t>(util::ctz64(x));
                 fn(i * 64 + bit);
                 x &= x - 1;
             }
