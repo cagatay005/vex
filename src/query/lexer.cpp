@@ -42,7 +42,7 @@ public:
         while (true) {
             skip_space_and_comments();
             if (pos_ >= q_.size()) {
-                tokens.push_back({TokenKind::End, "", pos_});
+                tokens.push_back({TokenKind::End, "", "", pos_});
                 return tokens;
             }
             tokens.push_back(next());
@@ -76,9 +76,9 @@ private:
             const std::string_view word = q_.substr(start, pos_ - start);
             std::string upper = to_upper(word);
             if (is_keyword(upper)) {
-                return {TokenKind::Keyword, std::move(upper), start};
+                return {TokenKind::Keyword, std::move(upper), "", start};
             }
-            return {TokenKind::Identifier, std::string(word), start};
+            return {TokenKind::Identifier, std::string(word), "", start};
         }
         if (is_digit(c) || (c == '.' && pos_ + 1 < q_.size() && is_digit(q_[pos_ + 1]))) {
             return number(start);
@@ -100,48 +100,48 @@ private:
         };
         switch (c) {
         case ',':
-            return {TokenKind::Comma, ",", start};
+            return {TokenKind::Comma, ",", "", start};
         case '.':
-            return {TokenKind::Dot, ".", start};
+            return {TokenKind::Dot, ".", "", start};
         case '(':
-            return {TokenKind::LParen, "(", start};
+            return {TokenKind::LParen, "(", "", start};
         case ')':
-            return {TokenKind::RParen, ")", start};
+            return {TokenKind::RParen, ")", "", start};
         case '*':
-            return {TokenKind::Star, "*", start};
+            return {TokenKind::Star, "*", "", start};
         case '+':
-            return {TokenKind::Plus, "+", start};
+            return {TokenKind::Plus, "+", "", start};
         case '-':
-            return {TokenKind::Minus, "-", start};
+            return {TokenKind::Minus, "-", "", start};
         case '/':
-            return {TokenKind::Slash, "/", start};
+            return {TokenKind::Slash, "/", "", start};
         case '=':
             if (peek_is('~')) {
-                return {TokenKind::Match, "=~", start};
+                return {TokenKind::Match, "=~", "", start};
             }
             peek_is('='); // accept == as =
-            return {TokenKind::Eq, "=", start};
+            return {TokenKind::Eq, "=", "", start};
         case '!':
             if (peek_is('=')) {
-                return {TokenKind::Ne, "!=", start};
+                return {TokenKind::Ne, "!=", "", start};
             }
             if (peek_is('~')) {
-                return {TokenKind::NotMatch, "!~", start};
+                return {TokenKind::NotMatch, "!~", "", start};
             }
             break;
         case '<':
             if (peek_is('=')) {
-                return {TokenKind::Le, "<=", start};
+                return {TokenKind::Le, "<=", "", start};
             }
             if (peek_is('>')) {
-                return {TokenKind::Ne, "<>", start};
+                return {TokenKind::Ne, "<>", "", start};
             }
-            return {TokenKind::Lt, "<", start};
+            return {TokenKind::Lt, "<", "", start};
         case '>':
             if (peek_is('=')) {
-                return {TokenKind::Ge, ">=", start};
+                return {TokenKind::Ge, ">=", "", start};
             }
-            return {TokenKind::Gt, ">", start};
+            return {TokenKind::Gt, ">", "", start};
         default:
             break;
         }
@@ -173,7 +173,7 @@ private:
         if (pos_ < q_.size() && is_ident_start(q_[pos_])) {
             throw QueryError("invalid number", start);
         }
-        return {TokenKind::Number, std::string(q_.substr(start, pos_ - start)), start};
+        return {TokenKind::Number, std::string(q_.substr(start, pos_ - start)), "", start};
     }
 
     // Backslash before the quote character or another backslash is removed;
@@ -182,6 +182,7 @@ private:
     Token string_literal(std::size_t start, char quote) {
         ++pos_;
         std::string text;
+        std::string raw;
         while (true) {
             if (pos_ >= q_.size()) {
                 throw QueryError("unterminated string", start);
@@ -190,25 +191,32 @@ private:
             if (c == quote) {
                 if (pos_ < q_.size() && q_[pos_] == quote) { // SQL-style '' escape
                     text += quote;
+                    raw += quote;
                     ++pos_;
                     continue;
                 }
-                return {TokenKind::String, std::move(text), start};
+                Token t{TokenKind::String, std::move(text), std::move(raw), start};
+                return t;
             }
             if (c == '\\' && pos_ < q_.size()) {
                 const char e = q_[pos_];
                 if (e == quote || e == '\\') {
                     text += e;
+                    raw += c;
+                    raw += e;
                     ++pos_;
                     continue;
                 }
                 if (e == 'n' || e == 't') {
                     text += e == 'n' ? '\n' : '\t';
+                    raw += c;
+                    raw += e;
                     ++pos_;
                     continue;
                 }
             }
             text += c;
+            raw += c;
         }
     }
 
@@ -226,7 +234,7 @@ private:
         if (name.empty()) {
             throw QueryError("empty quoted identifier", start);
         }
-        return {TokenKind::Identifier, std::move(name), start};
+        return {TokenKind::Identifier, std::move(name), "", start};
     }
 
     std::string_view q_;

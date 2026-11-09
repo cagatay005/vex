@@ -84,6 +84,13 @@ TEST_CASE("parser: select star, format and schema") {
     CHECK_EQ(to_string(q), std::string("SELECT * FROM 'x.bin' FORMAT binary SCHEMA 'x.schema' LIMIT 3"));
 }
 
+TEST_CASE("parser: file paths keep backslashes as written") {
+    const Query q = parse(R"(SELECT * FROM 'C:\logs\new\tab.jsonl' SCHEMA 'D:\x\t.schema')");
+    CHECK_EQ(q.source, std::string(R"(C:\logs\new\tab.jsonl)"));
+    CHECK_EQ(q.schema, std::string(R"(D:\x\t.schema)"));
+    CHECK_EQ(parse("SELECT * FROM 'it''s.log'").source, std::string("it's.log"));
+}
+
 TEST_CASE("parser: round trip is stable") {
     const std::string text =
         "SELECT level, COUNT(*) AS c FROM 'a.jsonl' WHERE ((status >= 500) OR (msg CONTAINS 'x')) "

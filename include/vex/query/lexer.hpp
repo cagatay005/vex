@@ -38,6 +38,10 @@ struct Token {
     // Identifier: name as written. Keyword: upper-cased. String: unescaped text.
     // Number: source spelling.
     std::string text;
+    // String only: the text between the quotes with backslashes kept as written
+    // (only a doubled quote collapses). Used for file paths, so that
+    // 'C:\logs\new.jsonl' keeps its "\n".
+    std::string raw;
     std::size_t offset = 0;
 };
 

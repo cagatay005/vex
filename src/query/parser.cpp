@@ -62,7 +62,7 @@ public:
         }
 
         expect_keyword("FROM");
-        q.source = expect(TokenKind::String, "file path string").text;
+        q.source = expect(TokenKind::String, "file path string").raw;
         if (accept_keyword("FORMAT")) {
             std::string name = expect_name("format name");
             for (auto& c : name) {
@@ -71,7 +71,7 @@ public:
             q.format = std::move(name);
         }
         if (accept_keyword("SCHEMA")) {
-            q.schema = expect(TokenKind::String, "schema path string").text;
+            q.schema = expect(TokenKind::String, "schema path string").raw;
         }
         if (accept_keyword("WHERE")) {
             q.where = expression();
