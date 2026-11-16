@@ -6,6 +6,7 @@
 #include "vex/query/parser.hpp"
 #include "vex/scan/lines.hpp"
 #include "vex/simd/newline.hpp"
+#include "vex/util/platform.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -14,6 +15,14 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#if VEX_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 namespace {
 
@@ -225,9 +234,42 @@ int run_query(const Options& o) {
     return 0;
 }
 
+#if VEX_WINDOWS
+// The narrow argv on Windows uses the ANSI code page; queries and paths may hold
+// Turkish or other non-ASCII text, so read the UTF-16 command line and convert.
+std::vector<std::string> utf8_arguments() {
+    int count = 0;
+    LPWSTR* wide = ::CommandLineToArgvW(::GetCommandLineW(), &count);
+    std::vector<std::string> args;
+    for (int i = 0; wide != nullptr && i < count; ++i) {
+        const int n = ::WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, nullptr, 0, nullptr, nullptr);
+        std::string s(n > 0 ? static_cast<std::size_t>(n - 1) : 0, '\0');
+        if (n > 1) {
+            ::WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, s.data(), n, nullptr, nullptr);
+        }
+        args.push_back(std::move(s));
+    }
+    ::LocalFree(wide);
+    return args;
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
+#if VEX_WINDOWS
+    ::SetConsoleOutputCP(CP_UTF8);
+    std::vector<std::string> utf8 = utf8_arguments();
+    std::vector<char*> pointers;
+    for (auto& a : utf8) {
+        pointers.push_back(a.data());
+    }
+    pointers.push_back(nullptr);
+    if (!utf8.empty()) {
+        argc = static_cast<int>(utf8.size());
+        argv = pointers.data();
+    }
+#endif
     if (argc < 2) {
         print_usage(stderr);
         return 2;

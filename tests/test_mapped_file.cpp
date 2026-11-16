@@ -38,7 +38,7 @@ TEST_CASE("mapped_file: large file spanning many pages") {
 TEST_CASE("mapped_file: missing file throws system_error") {
     bool caught = false;
     try {
-        (void)MappedFile::open("/tmp/vex_definitely_missing_file");
+        (void)MappedFile::open(vex::test::temp_dir() + "/vex_definitely_missing_file");
     } catch (const std::system_error& e) {
         caught = e.code() == std::errc::no_such_file_or_directory;
     }
@@ -46,7 +46,7 @@ TEST_CASE("mapped_file: missing file throws system_error") {
 }
 
 TEST_CASE("mapped_file: directory is rejected") {
-    CHECK_THROWS(MappedFile::open("/tmp"));
+    CHECK_THROWS(MappedFile::open(vex::test::temp_dir()));
 }
 
 TEST_CASE("mapped_file: move transfers ownership") {

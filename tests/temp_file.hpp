@@ -1,37 +1,34 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
-#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
-#include <unistd.h>
-
 namespace vex::test {
 
-// Writes content to a fresh file under /tmp and deletes it on destruction.
+// Writes content to a fresh file in the temp directory and deletes it on destruction.
 class TempFile {
 public:
     explicit TempFile(std::string_view content) {
-        char name[] = "/tmp/vex_test_XXXXXX";
-        const int fd = ::mkstemp(name);
-        if (fd < 0) {
-            throw std::runtime_error("mkstemp failed");
+        static std::atomic<unsigned> counter{0};
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto name = "vex_test_" + std::to_string(stamp) + "_" + std::to_string(counter++);
+        path_ = (std::filesystem::temp_directory_path() / name).string();
+        std::ofstream out(path_, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        if (!out) {
+            throw std::runtime_error("cannot write temp file " + path_);
         }
-        path_ = name;
-        std::size_t written = 0;
-        while (written < content.size()) {
-            const ssize_t n = ::write(fd, content.data() + written, content.size() - written);
-            if (n <= 0) {
-                ::close(fd);
-                throw std::runtime_error("write failed");
-            }
-            written += static_cast<std::size_t>(n);
-        }
-        ::close(fd);
     }
-    ~TempFile() { std::remove(path_.c_str()); }
+    ~TempFile() {
+        std::error_code ignored;
+        std::filesystem::remove(path_, ignored);
+    }
 
     TempFile(const TempFile&) = delete;
     TempFile& operator=(const TempFile&) = delete;
@@ -41,5 +38,7 @@ public:
 private:
     std::string path_;
 };
+
+inline std::string temp_dir() { return std::filesystem::temp_directory_path().string(); }
 
 } // namespace vex::test

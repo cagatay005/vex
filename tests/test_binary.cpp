@@ -176,5 +176,5 @@ TEST_CASE("binary: planner errors") {
     };
     CHECK_EQ(offset_of(fx.query("nope FROM")), std::size_t{7});
     CHECK_EQ(offset_of(fx.query("_line FROM")), std::size_t{7});
-    CHECK(offset_of("SELECT a FROM '/tmp/vex_no_such_file.bin'") == 0);
+    CHECK(offset_of("SELECT a FROM '" + vex::test::temp_dir() + "/vex_no_such_file.bin'") == 0);
 }
