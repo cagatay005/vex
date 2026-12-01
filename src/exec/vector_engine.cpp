@@ -1,7 +1,9 @@
 // Vectorized engine: records are processed in batches of 1024.
 //
 //  1. Split the batch into lines; drop lines that lack a literal the WHERE clause
-//     requires (SIMD substring search, no JSON parsing; see line_filter.hpp).
+//     requires (see line_filter.hpp). When there is such a literal, lines are not
+//     split one by one at all: the literal is searched across the whole input and
+//     only lines around a hit become candidates (as ripgrep does).
 //  2. Extract only the fields the WHERE clause needs (lazy phase 1).
 //  3. Evaluate WHERE into bitmaps with three-valued logic (true / false / unknown).
 //     Numeric comparisons against constants run as AVX2 compares over a dense
@@ -17,8 +19,11 @@
 #include "vex/exec/line_filter.hpp"
 #include "vex/exec/vector_kernels.hpp"
 #include "vex/scan/lines.hpp"
+#include "vex/simd/memmem.hpp"
+#include "vex/simd/newline.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <array>
 #include <memory>
 
@@ -156,8 +161,8 @@ void collect_slots(const Node& n, std::vector<char>& used) {
 
 class VectorScanner {
 public:
-    VectorScanner(const Plan& plan, Partial& out)
-        : plan_(plan), out_(out), slots_(plan.fields.size()), values_(kBatch * slots_),
+    VectorScanner(const Plan& plan, Partial& out, bool count_records)
+        : plan_(plan), out_(out), count_records_(count_records), slots_(plan.fields.size()), values_(kBatch * slots_),
           scratch_(kBatch * slots_), numbers_(kBatch * slots_), category_(kBatch * slots_),
           numbers_ready_(slots_, 0), keys_(plan.group_keys.size()),
           line_filter_(make_line_filter(plan)) {
@@ -195,6 +200,10 @@ public:
             run_binary(data);
             return;
         }
+        if (!line_filter_.empty()) {
+            run_candidates(data);
+            return;
+        }
         scan::LineReader reader(data);
         while (true) {
             n_ = 0;
@@ -217,6 +226,72 @@ public:
     }
 
 private:
+    void count_lines_in(const char* begin, const char* end) {
+        if (count_records_ && end > begin) {
+            out_.stats.records += simd::count_newlines(begin, static_cast<std::size_t>(end - begin));
+        }
+    }
+
+    // Only lines containing the trigger literal (or, when needed, a backslash)
+    // are cut out and processed; every other line cannot satisfy WHERE.
+    void run_candidates(std::string_view data) {
+        const std::string& lit = line_filter_.trigger();
+        const bool escapes = line_filter_.trigger_needs_escape_check();
+        const char* const begin = data.data();
+        const char* const end = begin + data.size();
+        const char* pos = begin;
+        const char* next_escape = nullptr; // cached position of the next '\\'
+        n_ = 0;
+        while (pos < end) {
+            const char* hit = simd::find_substring(pos, static_cast<std::size_t>(end - pos),
+                                                   lit.data(), lit.size());
+            if (escapes) {
+                if (next_escape == nullptr || next_escape < pos) {
+                    const void* b = std::memchr(pos, '\\', static_cast<std::size_t>(end - pos));
+                    next_escape = b != nullptr ? static_cast<const char*>(b) : end;
+                }
+                if (next_escape < end && (hit == nullptr || next_escape < hit)) {
+                    hit = next_escape;
+                }
+            }
+            if (hit == nullptr) {
+                break;
+            }
+            const char* line_start = hit;
+            while (line_start > pos && line_start[-1] != '\n') {
+                --line_start;
+            }
+            const char* nl = simd::find_newline(hit, end);
+            count_lines_in(pos, line_start);
+            if (count_records_) {
+                ++out_.stats.records;
+            }
+            const char* stop = nl;
+            if (stop > line_start && stop[-1] == '\r') {
+                --stop;
+            }
+            lines_[n_++] = std::string_view(line_start, static_cast<std::size_t>(stop - line_start));
+            pos = nl < end ? nl + 1 : end;
+            if (n_ == kBatch) {
+                if (!process_batch()) {
+                    out_.stopped_early = true;
+                    return;
+                }
+                n_ = 0;
+            }
+        }
+        // Lines after the last candidate (a final line without '\n' counts too).
+        if (pos < end) {
+            count_lines_in(pos, end);
+            if (count_records_ && end[-1] != '\n') {
+                ++out_.stats.records;
+            }
+        }
+        if (n_ > 0 && !process_batch()) {
+            out_.stopped_early = true;
+        }
+    }
+
     void run_binary(std::string_view data) {
         const std::size_t size = plan_.schema.record_size;
         const std::size_t count = data.size() / size;
@@ -479,6 +554,7 @@ private:
 
     const Plan& plan_;
     Partial& out_;
+    bool count_records_;
     std::size_t slots_;
     std::vector<std::size_t> filter_slots_;
     std::vector<std::size_t> rest_slots_;
@@ -505,11 +581,11 @@ private:
 
 } // namespace
 
-void scan_vector(const Plan& plan, std::string_view data, Partial& out) {
+void scan_vector(const Plan& plan, std::string_view data, Partial& out, bool count_records) {
     if (plan.limit && *plan.limit == 0 && !plan.aggregate) {
         return;
     }
-    VectorScanner(plan, out).run(data);
+    VectorScanner(plan, out, count_records).run(data);
 }
 
 } // namespace vex::exec

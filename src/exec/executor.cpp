@@ -169,9 +169,9 @@ std::vector<std::string_view> split_records(std::string_view data, std::size_t r
 
 namespace {
 
-void scan_with(const Plan& plan, Engine engine, std::string_view data, Partial& out) {
-    if (engine == Engine::Vector) {
-        scan_vector(plan, data, out);
+void scan_with(const Plan& plan, const ExecOptions& options, std::string_view data, Partial& out) {
+    if (options.engine == Engine::Vector) {
+        scan_vector(plan, data, out, options.count_records);
     } else {
         scan_rows(plan, data, out);
     }
@@ -192,7 +192,7 @@ ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& 
 
     Partial total;
     if (threads <= 1) {
-        scan_with(plan, options.engine, data, total);
+        scan_with(plan, options, data, total);
     } else {
         // More chunks than threads, so a slow chunk does not hold everyone up.
         const std::size_t parts = std::size_t{threads} * 4;
@@ -211,7 +211,7 @@ ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& 
                     return;
                 }
                 try {
-                    scan_with(plan, options.engine, chunks[i], partials[i]);
+                    scan_with(plan, options, chunks[i], partials[i]);
                 } catch (...) {
                     if (!failed.exchange(true)) {
                         error = std::current_exception();

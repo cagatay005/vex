@@ -211,7 +211,9 @@ int run_query(const Options& o) {
     const auto start = Clock::now();
     const auto file = vex::io::MappedFile::open(plan.source);
     vex::exec::ExecStats stats;
-    const auto result = vex::exec::execute(plan, file.view(), o.exec, stats);
+    vex::exec::ExecOptions exec = o.exec;
+    exec.count_records = o.stats; // exact line counts cost an extra pass; only for --stats
+    const auto result = vex::exec::execute(plan, file.view(), exec, stats);
     const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
 
     vex::exec::write_result(result, o.output, stdout);

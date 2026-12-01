@@ -23,6 +23,11 @@ struct LineFilter {
 
     // False only when the line certainly fails WHERE.
     bool may_match(std::string_view line) const noexcept;
+
+    // The literal used to find candidate lines in bulk, and whether lines with a
+    // backslash must also be treated as candidates (true for in_values literals).
+    const std::string& trigger() const noexcept;
+    bool trigger_needs_escape_check() const noexcept { return in_line.empty(); }
 };
 
 // Collects literals from the top-level AND conjuncts of `plan.where`:

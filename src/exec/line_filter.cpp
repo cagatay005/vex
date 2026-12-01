@@ -110,6 +110,19 @@ bool LineFilter::may_match(std::string_view line) const noexcept {
     return true;
 }
 
+const std::string& LineFilter::trigger() const noexcept {
+    // Any raw-line literal needs no escape fallback, so prefer those; otherwise the
+    // longest value literal, which is usually the rarest.
+    const std::vector<std::string>& pool = in_line.empty() ? in_values : in_line;
+    const std::string* best = &pool.front();
+    for (const auto& lit : pool) {
+        if (lit.size() > best->size()) {
+            best = &lit;
+        }
+    }
+    return *best;
+}
+
 std::string describe(const LineFilter& f) {
     std::string out;
     for (const auto& lit : f.in_line) {

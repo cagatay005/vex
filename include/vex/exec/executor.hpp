@@ -21,6 +21,7 @@ struct ExecOptions {
     Engine engine = Engine::Vector;
     unsigned threads = 0;                        // 0 = one per hardware thread
     std::size_t min_bytes_per_thread = 1 << 20; // smaller inputs use fewer threads
+    bool count_records = true; // exact ExecStats::records even when lines are skipped unread
 };
 
 struct ExecStats {
@@ -55,7 +56,7 @@ Value binary_value(const char* record, const BinaryField& field);
 void scan_rows(const Plan& plan, std::string_view data, Partial& out);
 
 // Same contract as scan_rows, with the batched (vectorized) engine.
-void scan_vector(const Plan& plan, std::string_view data, Partial& out);
+void scan_vector(const Plan& plan, std::string_view data, Partial& out, bool count_records = true);
 
 // Merges `from` into `into` (`from` covers input that comes after `into`).
 void merge_partial(const Plan& plan, Partial& into, Partial&& from);
