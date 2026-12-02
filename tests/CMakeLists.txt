@@ -24,3 +24,25 @@ set_tests_properties(cli_count PROPERTIES PASS_REGULAR_EXPRESSION "^5 ")
 
 add_test(NAME cli_count_missing_file COMMAND vex count /nonexistent/vex.jsonl)
 set_tests_properties(cli_count_missing_file PROPERTIES WILL_FAIL TRUE)
+
+set(VEX_SAMPLE ${CMAKE_CURRENT_SOURCE_DIR}/data/sample.jsonl)
+
+add_test(NAME cli_query_csv COMMAND vex -o csv
+  "SELECT service, COUNT(*) AS n FROM '${VEX_SAMPLE}' WHERE level = 'ERROR' GROUP BY service ORDER BY service")
+set_tests_properties(cli_query_csv PROPERTIES PASS_REGULAR_EXPRESSION "^service,n\nauth,1\nbilling,1\n$")
+
+add_test(NAME cli_query_regex COMMAND vex -o jsonl
+  "SELECT msg FROM '${VEX_SAMPLE}' WHERE msg =~ 'ERR_[0-9]+ (connection )?(timeout|reset)' LIMIT 1")
+set_tests_properties(cli_query_regex PROPERTIES PASS_REGULAR_EXPRESSION "^\\{\"msg\":\"ERR_502 connection reset\"\\}\n$")
+
+add_test(NAME cli_query_syntax_error COMMAND vex "SELECT a FORM 'x.jsonl'")
+set_tests_properties(cli_query_syntax_error PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME cli_query_syntax_caret COMMAND vex "SELECT a FORM 'x.jsonl'")
+set_tests_properties(cli_query_syntax_caret PROPERTIES PASS_REGULAR_EXPRESSION "expected FROM")
+
+add_test(NAME cli_explain_jit COMMAND vex explain "SELECT COUNT(*) FROM 'a.jsonl' WHERE msg =~ 'ERR_[0-9]+'")
+set_tests_properties(cli_explain_jit PROPERTIES PASS_REGULAR_EXPRESSION "jit\\(")
+
+add_test(NAME cli_missing_file COMMAND vex "SELECT COUNT(*) FROM '/nonexistent/x.jsonl'")
+set_tests_properties(cli_missing_file PROPERTIES WILL_FAIL TRUE)
