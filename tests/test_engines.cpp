@@ -150,8 +150,9 @@ TEST_CASE("engines: vector engine matches the row engine on random queries") {
             vex::exec::ExecStats vec_stats;
             const std::string row = vex::test::run_csv(query, data, Engine::Row, 1, &row_stats);
             const std::string vec = vex::test::run_csv(query, data, Engine::Vector, 1, &vec_stats);
-            if (row != vec || (query.find("LIMIT") == std::string::npos &&
-                               row_stats.matched != vec_stats.matched)) {
+            const bool full_scan = query.find("LIMIT") == std::string::npos;
+            if (row != vec || (full_scan && (row_stats.matched != vec_stats.matched ||
+                                             row_stats.records != vec_stats.records))) {
                 CHECK_EQ(query, std::string("(engines disagree)"));
                 CHECK_EQ(row, vec);
                 return;
@@ -173,8 +174,9 @@ TEST_CASE("engines: results do not depend on the thread count") {
                 for (const Engine engine : {Engine::Row, Engine::Vector}) {
                     vex::exec::ExecStats stats;
                     const std::string got = vex::test::run_csv(query, data, engine, threads, &stats);
-                    if (got != base || (query.find("LIMIT") == std::string::npos &&
-                                        stats.matched != base_stats.matched)) {
+                    const bool full_scan = query.find("LIMIT") == std::string::npos;
+                    if (got != base || (full_scan && (stats.matched != base_stats.matched ||
+                                                      stats.records != base_stats.records))) {
                         CHECK_EQ(query + " threads=" + std::to_string(threads),
                                  std::string("(differs from single-threaded row engine)"));
                         CHECK_EQ(got, base);
@@ -212,6 +214,23 @@ TEST_CASE("engines: split_lines makes line-aligned, covering chunks") {
         CHECK(chunks.size() <= parts);
         CHECK_EQ(joined, data);
     }
+}
+
+TEST_CASE("engines: candidate scanning counts every line") {
+    using vex::exec::Engine;
+    const std::string data = "{\"m\":\"a\"}\n{\"m\":\"hit\"}\r\n\n{\"m\":\"h\\u0069t\"}\n{\"m\":\"x\"}\n{\"m\":\"hit\"}";
+    for (const char* q : {"SELECT COUNT(*) FROM 'x.jsonl' WHERE m = 'hit'",
+                          "SELECT m FROM 'x.jsonl' WHERE m CONTAINS 'hi'",
+                          "SELECT COUNT(*) FROM 'x.jsonl' WHERE _line CONTAINS 'x'"}) {
+        vex::exec::ExecStats row;
+        vex::exec::ExecStats vec;
+        CHECK_EQ(vex::test::run_csv(q, data, Engine::Vector, 1, &vec),
+                 vex::test::run_csv(q, data, Engine::Row, 1, &row));
+        CHECK_EQ(vec.records, row.records);
+        CHECK_EQ(vec.records, std::uint64_t{6});
+    }
+    CHECK_EQ(vex::test::run_csv("SELECT COUNT(*) FROM 'x.jsonl' WHERE m = 'hit'", data, Engine::Vector),
+             std::string("COUNT(*)\n3\n"));
 }
 
 TEST_CASE("engines: lines format and empty input") {
