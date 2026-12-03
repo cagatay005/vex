@@ -54,6 +54,7 @@ endif()
 
 add_executable(vex cli/main.cpp)
 target_link_libraries(vex PRIVATE vex_core vex_warnings)
+target_compile_definitions(vex PRIVATE VEX_VERSION="${PROJECT_VERSION}")
 if(WIN32)
   target_link_libraries(vex PRIVATE shell32)
 endif()

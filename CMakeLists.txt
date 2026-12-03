@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(vex VERSION 0.1.0 LANGUAGES CXX)
+project(vex VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,3 +46,6 @@ if(VEX_BUILD_BENCH)
   add_executable(vex_query_bench bench/query_bench.cpp)
   target_link_libraries(vex_query_bench PRIVATE vex_core vex_warnings)
 endif()
+
+include(GNUInstallDirs)
+install(TARGETS vex RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

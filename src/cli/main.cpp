@@ -26,7 +26,10 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.4.0";
+#ifndef VEX_VERSION
+#define VEX_VERSION "dev"
+#endif
+constexpr const char* kVersion = VEX_VERSION;
 
 void print_usage(std::FILE* out) {
     std::fputs(
