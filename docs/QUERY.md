@@ -1,0 +1,140 @@
+# vex sorgu dili
+
+## Dilbilgisi
+
+```
+SELECT ( * | ifade [AS ad] , ... )
+FROM 'dosya' [FORMAT jsonl|lines|binary] [SCHEMA 'şema-dosyası']
+[WHERE koşul]
+[GROUP BY ifade , ...]
+[ORDER BY ifade [ASC|DESC] , ...]
+[LIMIT n]
+```
+
+Anahtar kelimeler büyük/küçük harf duyarsızdır. `--` ile başlayan kısım satır sonuna
+kadar yorumdur.
+
+## Değerler ve alanlar
+
+| yazım | anlamı |
+|---|---|
+| `42`, `3.5`, `1e3` | sayı (double) |
+| `'metin'` veya `"metin"` | metin; `''` veya `\'` tırnak, `\\` ters bölü, `\n` `\t` kontrol karakteri. Diğer `\x` dizileri olduğu gibi kalır, böylece regex kaçışları (`'\d+'`) bozulmaz |
+| `TRUE`, `FALSE`, `NULL` | mantıksal değerler ve NULL |
+| `level`, `http.status` | alan; noktalar iç içe JSON nesnelerine iner |
+| `` `garip anahtar` `` | boşluk veya özel karakter içeren anahtar |
+| `_line` | ham satırın tamamı (JSONL ve düz metin) |
+| `line` | düz metin biçiminde tek alan |
+
+`FROM` ve `SCHEMA` içindeki yollar olduğu gibi alınır. `'C:\logs\new.jsonl'` içindeki
+`\n` satır sonuna dönüşmez. Yalnızca `''` tek tırnağa dönüşür.
+
+JSON değerlerinin dönüşümü: sayı → sayı, metin → metin (kaçışlar çözülür, `\u00e7`
+dahil), `true/false` → mantıksal, `null` ve olmayan alan → NULL, nesne ve dizi → ham
+JSON metni.
+
+## Operatörler (öncelik sırası, düşükten yükseğe)
+
+| operatör | açıklama |
+|---|---|
+| `OR` | |
+| `AND` | |
+| `NOT` | |
+| `= != <> < <= > >=` | karşılaştırma (`==` da kabul edilir) |
+| `=~` `!~` | regex eşleşir / eşleşmez (desenin herhangi bir yerde geçmesi yeterli) |
+| `CONTAINS`, `NOT CONTAINS` | alt dizi içerir |
+| `LIKE`, `NOT LIKE` | SQL LIKE: `%` herhangi bir dizi, `_` tek karakter, tüm metin eşleşmeli |
+| `IS NULL`, `IS NOT NULL` | |
+| `+ -` | toplama, çıkarma |
+| `* /` | çarpma, bölme (sıfıra bölme NULL verir) |
+| `-x` | eksi |
+
+`=~`, `!~` ve `LIKE` operatörlerinin sağ tarafı metin sabiti olmalıdır; bu sayede desen
+sorgu başında bir kez derlenir.
+
+### NULL ve tür kuralları
+
+- vex SQL'deki üç değerli mantığı kullanır: NULL içeren bir karşılaştırma NULL verir.
+  `WHERE` yalnızca TRUE olan satırları geçirir. `NOT NULL` NULL'dur. `FALSE AND NULL`
+  FALSE'tur. `TRUE OR NULL` TRUE'dur.
+- İki taraf da sayıya çevrilebiliyorsa sayısal karşılaştırma yapılır. Tamamı JSON sayısı
+  olan metinler de sayı sayılır: `"500" = 500` doğrudur.
+- İki metin bayt sırasıyla karşılaştırılır (`'10' < '9'`).
+- Karşılaştırılamayan türlerde (ör. sayıya çevrilemeyen bir metinle bir sayı, ya da
+  mantıksal bir değerle bir sayı) `=` FALSE, `!=` TRUE verir. Sıralama operatörleri ise
+  NULL verir.
+- Regex, LIKE ve CONTAINS sayı ve mantıksal değerleri metin biçimleri üzerinden test
+  eder (`status =~ '^5'`).
+
+## Aggregate'ler
+
+| fonksiyon | sonuç |
+|---|---|
+| `COUNT(*)` | satır sayısı |
+| `COUNT(x)` | `x`'in NULL olmadığı satır sayısı |
+| `SUM(x)`, `AVG(x)` | sayıya çevrilebilen değerler üzerinden tam yuvarlanmış toplam / ortalama; değer yoksa NULL |
+| `MIN(x)`, `MAX(x)` | sayısal değer varsa sayısal sıra, yoksa metinlerin bayt sırası |
+
+- Aggregate içeren bir sorguda, aggregate dışında kalan her alan `GROUP BY`'da aynen
+  geçmelidir. `SELECT a + 1 ... GROUP BY a + 1` geçerlidir.
+- `GROUP BY` olmayan bir aggregate sorgusu, boş girdide bile tek satır döndürür
+  (`COUNT(*) = 0`).
+- `ORDER BY` kullanılmazsa gruplar ilk görüldükleri sırayla gelir.
+
+## ORDER BY ve LIMIT
+
+`ORDER BY` şunlardan birini alabilir:
+
+- bir takma ad (`ORDER BY n DESC`),
+- bir sütun numarası (`ORDER BY 2`),
+- SELECT'teki bir ifadeyle aynı ifade,
+- başka herhangi bir ifade (gizli sütun olarak hesaplanır).
+
+Sıralama kararlıdır. NULL'lar her iki yönde de sona gider. Türler arası sıra: false <
+true < sayılar < metinler. `ORDER BY` yoksa `LIMIT`'e ulaşıldığında tarama durur.
+
+## Düzenli ifadeler
+
+| sözdizimi | anlamı |
+|---|---|
+| `abc`, `\.`, `\\`, `\t`, `\n`, `\xHH` | sabitler |
+| `.` | herhangi bir UTF-8 karakteri |
+| `[abc]`, `[a-z]`, `[^0-9]`, `[çğış]` | karakter sınıfı; aralıklar ASCII olmalı |
+| `\d \w \s`, `\D \W \S` | ASCII rakam / kelime / boşluk ve tümleyenleri |
+| `( )`, `(?: )` | gruplama |
+| `a\|b` | seçenek |
+| `* + ? {n} {n,} {n,m}` | tekrar; sonda `?` (tembel) kabul edilir, sonucu değiştirmez |
+| `^`, `$` | desenin veya en üst düzey bir seçeneğin başı / sonu |
+| `(?i)` | desenin başında: ASCII büyük/küçük harf duyarsız |
+
+Desteklenmeyenler (açık hata mesajı verilir): geri başvurular, lookaround, `\b`,
+grubun içinde `^`/`$`.
+
+Motor seçimi otomatiktir. Önce desenin zorunlu literali SIMD ile aranır. Sonra DFA'nın
+x86-64 JIT kodu çalışır; JIT yoksa tablo DFA'sı, DFA çok büyükse (4096 durumdan fazla)
+NFA simülasyonu kullanılır. `vex explain` hangi yolun seçildiğini gösterir.
+
+## İkili şema dosyası
+
+```
+# yorum
+record 24        # isteğe bağlı: kayıt boyutu (varsayılan: alanların toplamı)
+ts        u64
+sensor    u16
+temp      f32
+humidity  f32
+status    u8
+battery   u8
+skip      4      # dolgu baytları
+```
+
+Türler: `u8 i8 u16 i16 u32 i32 u64 i64 f32 f64` (little-endian). Bütün alanlar sayı
+olarak okunur, NaN NULL sayılır. Dosya sonundaki yarım kayıt atlanır ve bozuk kayıt
+olarak sayılır. `SELECT *` şemadaki tüm alanları verir.
+
+## Çıktı biçimleri
+
+- `table`: insanlar için. Sayılar en fazla 6 ondalıkla yazılır, çok uzun hücreler
+  kısaltılır, sütunlar UTF-8 genişliğine göre hizalanır.
+- `csv`: RFC 4180 tırnaklama, tam hassasiyet; NULL boş hücre olur.
+- `json` (dizi) ve `jsonl` (satır başına bir nesne): tam hassasiyet; NULL `null` olur.

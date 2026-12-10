@@ -1,64 +1,78 @@
 # Yol haritası
 
-Her aşama küçük, test edilmiş commit'lerle ilerler. Bir aşama bitmeden sonrakine geçilmez;
-her aşamanın sonunda çalışan bir `vex` komutu vardır.
+Her aşama küçük ve test edilmiş commit'lerle ilerledi. Her aşamanın sonunda çalışan bir
+`vex` komutu vardı.
 
-## Aşama 0 — İskelet
+## Aşama 0: İskelet ✅
 - [x] CMake projesi, derleyici uyarıları, sanitizer seçeneği
 - [x] Bağımlılıksız küçük test altyapısı + CTest
-- [x] GitHub Actions ile derleme ve test
+- [x] GitHub Actions: GCC/Clang, ASan/UBSan, TSan, Windows MSVC, MinGW
 
-## Aşama 1 — Sıfır kopya G/Ç ve SIMD satır tarama
+## Aşama 1: Sıfır kopya G/Ç ve SIMD satır tarama ✅
 - [x] `MappedFile`: `mmap` + `madvise` ile RAII dosya haritalama
-- [x] Satır sonu sayma çekirdekleri: scalar, SSE2, AVX2
-- [x] Çalışma anında CPU özelliği algılama ve çekirdek seçimi (dispatch)
-- [x] `find_newline` + `LineIterator` (CRLF desteğiyle)
-- [x] `vex count <dosya>` komutu
-- [x] JSONL log üreteci ve ilk benchmark (`wc -l` ile karşılaştırma)
+- [x] Satır sonu sayma çekirdekleri: skaler (SWAR), SSE2, AVX2
+- [x] Çalışma anında CPU özelliği algılama ve çekirdek seçimi
+- [x] `find_newline` + `LineReader` (CRLF desteğiyle)
+- [x] `vex count <dosya>`
+- [x] JSONL log üreteci ve `wc -l` karşılaştırması
 
-## Aşama 2 — Sorgu dili
-- [ ] Lexer: anahtar kelimeler, tanımlayıcılar, sayı/metin sabitleri, `=~` operatörü
-- [ ] Parser: `SELECT ... FROM ... WHERE ... GROUP BY ... ORDER BY ... LIMIT`
-- [ ] AST ve konum bilgili hata mesajları (`^` ile hatalı yeri gösterme)
-- [ ] `vex explain "<sorgu>"`: ayrıştırılan planı yazdırma
+## Aşama 2: Sorgu dili ✅
+- [x] Lexer: anahtar kelimeler, tanımlayıcılar, sabitler, `=~` `!~`
+- [x] Parser: `SELECT ... FROM ... WHERE ... GROUP BY ... ORDER BY ... LIMIT`
+- [x] AST ve `^` ile hatalı yeri gösteren mesajlar
+- [x] `vex explain`
 
-## Aşama 3 — Tembel JSONL ayrıştırma
-- [ ] SIMD ile tırnak / kaçış (escape) maskesi (simdjson stage-1 fikri)
-- [ ] Yalnızca istenen anahtarları çıkaran alan çıkarıcı
-- [ ] Hızlı tamsayı / ondalık sayı ayrıştırma
-- [ ] Bozuk satırlarda hata yerine atlama + sayaç
+## Aşama 3: Tembel JSONL ayrıştırma ✅
+- [x] AVX2 ile tırnak/kaçış ve yapı karakteri tarama
+- [x] Yalnızca istenen (iç içe olabilen) anahtarları çıkaran, bulunca duran çıkarıcı
+- [x] Clinger hızlı yolu + `from_chars` ile sayı ayrıştırma, JSON dilbilgisi kontrolü
+- [x] Bozuk satırlarda hata yerine atlama + sayaç; rastgele bozma testi
 
-## Aşama 4 — Yürütme motoru v1 (satır satır)
-- [ ] WHERE ifadelerini değerlendirme: karşılaştırma, `AND`/`OR`/`NOT`, `CONTAINS`
-- [ ] `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`
-- [ ] `GROUP BY` için açık adresli hash tablosu
-- [ ] `ORDER BY` + `LIMIT`, tablo biçiminde çıktı
+## Aşama 4: Yürütme motoru v1 ✅
+- [x] Üç değerli mantık, sayısal dönüşüm kuralları
+- [x] `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`
+- [x] Açık adresli `GROUP BY` hash tablosu
+- [x] `ORDER BY` (takma ad / sütun numarası / ifade) + `LIMIT`
+- [x] table / csv / json / jsonl çıktı
 
-## Aşama 5 — Regex (referans motor)
-- [ ] Regex parser → Thompson NFA
-- [ ] NFA yorumlayıcı (doğruluk referansı)
-- [ ] Alt küme yapısıyla DFA, durum sayısı sınırı
-- [ ] Literal ön filtre: desenden sabit parça çıkarıp SIMD ile arama
+## Aşama 5: Regex (referans motor) ✅
+- [x] UTF-8 farkında parser, `(?i)`, çapalar
+- [x] Thompson NFA ve küme simülasyonu
+- [x] Bayt sınıflarıyla DFA, durum sınırı
+- [x] Zorunlu literal ön filtresi + AVX2 alt dizi arama
+- [x] `std::regex` ile rastgele karşılaştırma testi
 
-## Aşama 6 — JIT regex
-- [ ] Küçük x86-64 kod üreteci (emitter)
-- [ ] DFA → makine kodu
-- [ ] W^X çalıştırılabilir bellek (`mmap` + `mprotect`)
-- [ ] Yorumlayıcıya karşı diferansiyel test ve fuzz
+## Aşama 6: JIT regex ✅
+- [x] Küçük x86-64 assembler (`objdump` ile doğrulanmış kodlamalar)
+- [x] DFA → makine kodu
+- [x] W^X çalıştırılabilir bellek (`mmap`/`mprotect`, `VirtualAlloc`/`VirtualProtect`)
+- [x] NFA'ya karşı rastgele test
 
-## Aşama 7 — Vektörleştirilmiş yürütme
-- [ ] 4096 satırlık bloklar, seçim vektörleri
-- [ ] Sütunlu alan tamponları, SIMD karşılaştırma filtreleri
-- [ ] Blok bazlı aggregate güncelleme
+## Aşama 7: Vektörleştirilmiş yürütme ✅
+- [x] 1024'lük bloklar, bit maskeli üç değerli filtreler
+- [x] Sayısal filtrelerde AVX2 karşılaştırma
+- [x] İki aşamalı tembel çıkarma, sütun sütun aggregate
+- [x] Satır ön filtresi ve match-first tarama
+- [x] Satır motoruna karşı rastgele sorgu testi (mutasyon testiyle sınanmış)
 
-## Aşama 8 — Paralellik
-- [ ] Dosyayı satır sınırında parçalara bölme
-- [ ] İş parçacığı başına yerel aggregate, sonunda birleştirme
+## Aşama 8: Paralellik ✅
+- [x] Satır/kayıt sınırında parçalama, iş kuyruğu
+- [x] Girdi sırasıyla birleştirme, tam yuvarlanmış toplam
+- [x] İş parçacığı sayısından bağımsızlık testi, ThreadSanitizer
 
-## Aşama 9 — İkili telemetri
-- [ ] Şema tanımı, sabit uzunluklu kayıtlar
-- [ ] Aynı sorgu motorunu ikili kaynakla çalıştırma
+## Aşama 9: İkili telemetri ✅
+- [x] Metin şema biçimi, 10 sayısal tür, dolgu
+- [x] Aynı motorlarla ikili kaynak sorgulama
+- [x] İkili telemetri üreteci
 
-## Aşama 10 — Platform ve ölçüm
-- [ ] Windows yerel desteği (`CreateFileMapping`, `VirtualAlloc`)
-- [ ] ripgrep / DuckDB / jq ile karşılaştırmalı benchmark raporu
+## Aşama 10: Platform ve ölçüm ✅
+- [x] Windows yerel desteği (dosya haritalama, JIT belleği, UTF-8 komut satırı)
+- [x] MinGW araç zinciri ve Windows CI
+- [x] ripgrep / jq / DuckDB ile karşılaştırmalı ölçüm (`docs/BENCHMARKS.md`)
+
+## Sonrası için fikirler
+- stdin / boru desteği (bloklar halinde okuma)
+- CSV girdi biçimi
+- `COUNT(DISTINCT x)`, `lower()`, `substr()` gibi skaler fonksiyonlar
+- Çok literalli ön filtre için Teddy benzeri SIMD çoklu arama
+- AArch64 (NEON) çekirdekleri ve JIT
