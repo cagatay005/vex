@@ -116,7 +116,7 @@ bool Regex::search_dfa(std::string_view text) const {
                               text.size());
 }
 
-bool Regex::search_jit(std::string_view text) const {
+VEX_NO_SANITIZE_FUNCTION bool Regex::search_jit(std::string_view text) const {
     const auto* p = reinterpret_cast<const unsigned char*>(text.data());
     return impl_->jit(p, p + text.size()) != 0;
 }

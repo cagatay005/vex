@@ -22,6 +22,12 @@ std::vector<std::uint8_t> bytes(std::initializer_list<int> list) {
     return out;
 }
 
+using JitFn = int (*)(const unsigned char*, const unsigned char*);
+
+VEX_NO_SANITIZE_FUNCTION int call_jit(JitFn fn, const unsigned char* begin, const unsigned char* end) {
+    return fn(begin, end);
+}
+
 } // namespace
 
 TEST_CASE("jit: emitter encodes the expected bytes") {
@@ -81,13 +87,12 @@ TEST_CASE("jit: emitted function runs") {
     if (!code) {
         return;
     }
-    using Fn = int (*)(const unsigned char*, const unsigned char*);
-    const auto fn = reinterpret_cast<Fn>(const_cast<void*>(code->entry()));
+    const auto fn = reinterpret_cast<JitFn>(const_cast<void*>(code->entry()));
     const unsigned char a[] = "apple";
     const unsigned char z[] = "zebra";
-    CHECK_EQ(fn(a, a + 5), 1);
-    CHECK_EQ(fn(z, z + 5), 0);
-    CHECK_EQ(fn(a, a), 0);
+    CHECK_EQ(call_jit(fn, a, a + 5), 1);
+    CHECK_EQ(call_jit(fn, z, z + 5), 0);
+    CHECK_EQ(call_jit(fn, a, a), 0);
 }
 
 TEST_CASE("jit: regex JIT agrees with the NFA on random bytes") {

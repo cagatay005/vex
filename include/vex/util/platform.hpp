@@ -21,6 +21,16 @@
 #include <intrin.h>
 #endif
 
+// Clang's -fsanitize=function (part of -fsanitize=undefined) checks every call
+// through a function pointer by reading a type signature stored just before the
+// callee. JIT-generated code has no such signature and starts at a page boundary,
+// so the check would read unmapped memory. Calls into JIT code opt out of it.
+#if defined(__clang__)
+#define VEX_NO_SANITIZE_FUNCTION __attribute__((no_sanitize("function")))
+#else
+#define VEX_NO_SANITIZE_FUNCTION
+#endif
+
 namespace vex::util {
 
 static inline int popcount64(std::uint64_t x) noexcept {
