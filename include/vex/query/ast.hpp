@@ -43,6 +43,7 @@ struct Literal {
     LiteralKind kind = LiteralKind::Null;
     bool boolean = false;
     double number = 0.0;
+    std::uint64_t wide = 0; // exact magnitude of an integer beyond 2^53 (see exec::Num)
     std::string text;
 };
 
@@ -60,6 +61,8 @@ struct Expr {
     ExprPtr rhs; // Binary right
 
     AggregateFunc func = AggregateFunc::Count; // Aggregate
+
+    std::uint32_t depth = 1; // height of this subtree (a leaf is 1); set by the builders
 
     std::string field_name() const; // dotted path
 };

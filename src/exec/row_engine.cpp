@@ -17,8 +17,8 @@ Value to_value(const json::RawValue& raw, std::string& scratch) {
     case json::ValueType::Bool:
         return Value::of_bool(raw.raw[0] == 't');
     case json::ValueType::Number: {
-        double x;
-        return json::parse_number(raw.raw, x) ? Value::of_number(x) : Value::null();
+        Num x;
+        return parse_num(raw.raw, x) ? Value::of_num(x) : Value::null();
     }
     case json::ValueType::String:
         if (!raw.escaped) {
@@ -37,6 +37,10 @@ Value to_value(const json::RawValue& raw, std::string& scratch) {
 }
 
 Value binary_value(const char* record, const BinaryField& field) {
+    // 64-bit integer fields are read exactly (IDs, nanosecond timestamps).
+    if (field.kind == BinaryField::Kind::U64 || field.kind == BinaryField::Kind::I64) {
+        return Value::of_num(read_integer_field(record, field));
+    }
     const double x = read_field(record, field);
     return std::isnan(x) ? Value::null() : Value::of_number(x); // NaN reads as NULL
 }

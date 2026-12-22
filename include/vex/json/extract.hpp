@@ -69,6 +69,11 @@ bool unescape(std::string_view escaped, std::string& out);
 // to std::from_chars. Returns false if the text is not a complete number.
 bool parse_number(std::string_view text, double& out) noexcept;
 
+// Exact value of a JSON number whose value is an integer of magnitude below 2^64
+// ("18446744073709551615", "-12", "1.5e3", "2000e-1"). Returns false for other
+// numbers (fractions, larger magnitudes) and for text that is not a JSON number.
+bool parse_integer(std::string_view text, bool& negative, std::uint64_t& magnitude) noexcept;
+
 // Scanning primitives (exposed for tests). Both return `end` when nothing is found.
 namespace scan {
 // Next '"' or '\\'.

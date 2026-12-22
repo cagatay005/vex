@@ -1,5 +1,7 @@
 #include "vex/query/ast.hpp"
 
+#include <algorithm>
+
 #include <charconv>
 #include <cmath>
 
@@ -52,6 +54,7 @@ ExprPtr make_unary(UnaryOp op, ExprPtr operand, std::size_t offset) {
     e->unary_op = op;
     e->lhs = std::move(operand);
     e->offset = offset;
+    e->depth = e->lhs->depth + 1;
     return e;
 }
 
@@ -62,6 +65,7 @@ ExprPtr make_binary(BinaryOp op, ExprPtr lhs, ExprPtr rhs, std::size_t offset) {
     e->lhs = std::move(lhs);
     e->rhs = std::move(rhs);
     e->offset = offset;
+    e->depth = std::max(e->lhs->depth, e->rhs->depth) + 1;
     return e;
 }
 
@@ -71,6 +75,7 @@ ExprPtr make_aggregate(AggregateFunc func, ExprPtr arg, std::size_t offset) {
     e->func = func;
     e->lhs = std::move(arg);
     e->offset = offset;
+    e->depth = e->lhs ? e->lhs->depth + 1 : 1;
     return e;
 }
 
@@ -83,6 +88,7 @@ ExprPtr clone(const Expr& expr) {
     e->unary_op = expr.unary_op;
     e->binary_op = expr.binary_op;
     e->func = expr.func;
+    e->depth = expr.depth;
     if (expr.lhs) {
         e->lhs = clone(*expr.lhs);
     }
@@ -148,7 +154,10 @@ const char* aggregate_name(AggregateFunc func) noexcept {
 
 namespace {
 
-std::string number_text(double v) {
+std::string number_text(double v, std::uint64_t wide) {
+    if (wide != 0) {
+        return (v < 0 ? "-" : "") + std::to_string(wide);
+    }
     if (std::isfinite(v) && v == std::floor(v) && std::fabs(v) < 1e15) {
         return std::to_string(static_cast<long long>(v));
     }
@@ -194,7 +203,7 @@ std::string to_string(const Expr& expr) {
         case LiteralKind::Bool:
             return expr.literal.boolean ? "TRUE" : "FALSE";
         case LiteralKind::Number:
-            return number_text(expr.literal.number);
+            return number_text(expr.literal.number, expr.literal.wide);
         case LiteralKind::String:
             return quote(expr.literal.text);
         }

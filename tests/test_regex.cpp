@@ -225,3 +225,26 @@ TEST_CASE("memmem: AVX2 and scalar agree with std::string::find") {
     }
     vex::simd::set_active_isa(original);
 }
+
+TEST_CASE("regex: deeply nested groups are rejected, not a stack overflow") {
+    const auto nested = [](int n, const char* open) {
+        std::string p;
+        for (int i = 0; i < n; ++i) {
+            p += open;
+        }
+        p += "a";
+        for (int i = 0; i < n; ++i) {
+            p += ")";
+        }
+        return p;
+    };
+    expect(nested(64, "("), "xax", true);
+    CHECK_EQ(error_at(nested(65, "(")), std::size_t{64});
+    CHECK_EQ(error_at(nested(100000, "(?:")), std::size_t{64 * 3});
+    // Sequential groups are not nested: no limit applies.
+    std::string flat;
+    for (int i = 0; i < 2000; ++i) {
+        flat += "(a)";
+    }
+    expect(flat, std::string(2000, 'a'), true);
+}

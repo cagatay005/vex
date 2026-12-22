@@ -8,10 +8,12 @@
 #include "vex/simd/newline.hpp"
 #include "vex/util/platform.hpp"
 
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -136,6 +138,16 @@ Options parse_options(int argc, char** argv, int first) {
     return o;
 }
 
+// A file truncated while it is mapped reads as zeros from then on (see
+// MappedFile::damaged); results computed from it must not pass as complete.
+void check_unchanged(const vex::io::MappedFile& file, const std::string& path) {
+    if (file.damaged()) {
+        throw std::runtime_error("'" + path +
+                                 "' changed while it was being read (truncated?); "
+                                 "the result would be incomplete");
+    }
+}
+
 int run_count(const Options& o) {
     if (o.positional.empty()) {
         print_usage(stderr);
@@ -150,6 +162,7 @@ int run_count(const Options& o) {
         try {
             const auto file = vex::io::MappedFile::open(path);
             const std::size_t lines = vex::scan::count_lines(file.view());
+            check_unchanged(file, path);
             total_lines += lines;
             total_bytes += file.size();
             std::printf("%zu %s\n", lines, path.c_str());
@@ -216,10 +229,31 @@ int run_query(const Options& o) {
     vex::exec::ExecStats stats;
     vex::exec::ExecOptions exec = o.exec;
     exec.count_records = o.stats; // exact line counts cost an extra pass; only for --stats
-    const auto result = vex::exec::execute(plan, file.view(), exec, stats);
+    std::vector<std::string> columns(
+        plan.column_names.begin(),
+        plan.column_names.begin() + static_cast<std::ptrdiff_t>(plan.visible_columns));
+    vex::exec::ResultWriter writer(stdout, o.output, std::move(columns));
+    if (vex::exec::streamable(plan)) {
+        // Rows are final as soon as they are found: write them while scanning.
+        // Rows read after the file shrank are never written: the damage flag is
+        // set before the first zero byte can be read.
+        vex::exec::execute_stream(plan, file.view(), exec, stats,
+                                  [&](std::vector<vex::exec::Cell>&& row) {
+                                      check_unchanged(file, plan.source);
+                                      writer.add(std::move(row));
+                                      return true;
+                                  });
+        check_unchanged(file, plan.source);
+    } else {
+        auto result = vex::exec::execute(plan, file.view(), exec, stats);
+        check_unchanged(file, plan.source);
+        for (auto& row : result.rows) {
+            writer.add(std::move(row));
+        }
+    }
+    writer.finish();
     const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
 
-    vex::exec::write_result(result, o.output, stdout);
     if (stats.malformed > 0) {
         std::fprintf(stderr, "vex: skipped %llu malformed line(s)\n",
                      static_cast<unsigned long long>(stats.malformed));
@@ -237,6 +271,13 @@ int run_query(const Options& o) {
                      seconds > 0 ? gib / seconds : 0.0);
     }
     return 0;
+}
+
+int report_write_error(const vex::exec::WriteError& e) {
+    if (e.code() != EPIPE) { // the reader went away (e.g. `| head`): nothing to report
+        std::fprintf(stderr, "vex: %s\n", e.what());
+    }
+    return 1;
 }
 
 #if VEX_WINDOWS
@@ -261,7 +302,28 @@ std::vector<std::string> utf8_arguments() {
 
 } // namespace
 
+static int run(int argc, char** argv);
+
+// Output that could not be written (a full disk, a closed pipe) must not end in
+// exit code 0 with a truncated result.
+static int finish_output(int code) {
+    if (std::fflush(stdout) != 0 || std::ferror(stdout) != 0) {
+        return report_write_error(vex::exec::WriteError(errno));
+    }
+    return code;
+}
+
 int main(int argc, char** argv) {
+    int code = 1;
+    try {
+        code = run(argc, argv);
+    } catch (const vex::exec::WriteError& e) {
+        return report_write_error(e);
+    }
+    return finish_output(code);
+}
+
+static int run(int argc, char** argv) {
 #if VEX_WINDOWS
     ::SetConsoleOutputCP(CP_UTF8);
     std::vector<std::string> utf8 = utf8_arguments();
@@ -305,6 +367,8 @@ int main(int argc, char** argv) {
             return run_query(parse_options(argc, argv, 2));
         }
         return run_query(parse_options(argc, argv, 1));
+    } catch (const vex::exec::WriteError&) {
+        throw;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "vex: %s\n", e.what());
         return 1;

@@ -137,7 +137,7 @@ off (the DFA interpreter is used instead).
 
 ### grep-style use and error messages
 
-`-o jsonl` streams the matching records. Syntax and semantic errors point at the exact
+`-o jsonl` writes matching records while the file is still being scanned. Syntax and semantic errors point at the exact
 spot with `^`:
 
 <p align="center">
@@ -206,13 +206,21 @@ The same test suite was also run on a real Windows 11 machine:
 ## Known limitations
 
 - Written for x86-64 only. The JIT emits x86-64 code and the SIMD files use x86 intrinsics.
-- Input must be a file; stdin and pipes are not supported (`mmap` is required).
+- Input must be a file; stdin and pipes are not supported (`mmap` is required). If the
+  file is truncated while vex reads it (log rotation), vex stops with an error and exit
+  code 1 instead of crashing or printing an incomplete result as if it were complete.
+- Expressions may nest parentheses, `NOT` and unary minus up to 64 levels and be at most
+  256 levels deep; `AND`/`OR` chains of any length are fine. Regex groups nest up to 64
+  levels.
 - Regex: no backreferences, lookaround or `\b`. `^`/`$` only work at the start/end of the
   pattern (or of a top-level alternative). `.` matches one UTF-8 character; `\w \d \s`
   are ASCII only.
-- `ORDER BY` and table output collect results in memory. Use `LIMIT` or `-o csv` for very
-  large outputs.
-- 64-bit integers above 2^53 lose precision when converted to double.
+- `-o csv`, `-o json` and `-o jsonl` stream rows to the output as they are found, with
+  memory that does not grow with the result, unless the query has aggregates or `ORDER BY`.
+  Those queries, and the `table` output, collect their result in memory first.
+- Integers up to 2^64 − 1 (such as 64-bit IDs) keep every digit in comparisons,
+  `GROUP BY`, `ORDER BY`, `MIN`/`MAX`/`SUM` and the output. Arithmetic (`+ - * /`)
+  and `AVG` compute with doubles, so their results beyond 2^53 are rounded.
 - The malformed-line count in `--stats` only covers lines that were read; lines the
   prefilter never looked at are not counted.
 

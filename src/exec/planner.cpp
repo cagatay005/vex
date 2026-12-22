@@ -278,6 +278,7 @@ private:
         case query::LiteralKind::Number:
             n->literal.type = Type::Number;
             n->literal.number = lit.number;
+            n->literal.wide = lit.wide;
             break;
         case query::LiteralKind::String:
             n->literal.type = Type::String;
@@ -450,7 +451,7 @@ std::string to_string(const Node& n) {
             return "'" + n.literal.text + "'";
         }
         if (n.literal.type == Type::Number) {
-            return format_number(n.literal.number);
+            return format_num(n.literal.num());
         }
         if (n.literal.type == Type::Bool) {
             return n.literal.boolean ? "TRUE" : "FALSE";

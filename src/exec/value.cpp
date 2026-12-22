@@ -8,6 +8,78 @@
 
 namespace vex::exec {
 
+namespace {
+
+constexpr double kTwo53 = 9007199254740992.0;
+constexpr double kTwo64 = 18446744073709551616.0;
+
+} // namespace
+
+Num Num::of_double(double d) noexcept {
+    Num n;
+    n.value = d;
+    const double m = std::fabs(d);
+    // Every double above 2^52 is an integer, so no fractional check is needed.
+    if (m > kTwo53 && m < kTwo64) {
+        n.wide = static_cast<std::uint64_t>(m);
+    }
+    return n;
+}
+
+Num Num::of_integer(bool negative, std::uint64_t magnitude) noexcept {
+    Num n;
+    const double m = static_cast<double>(magnitude);
+    n.value = negative ? -m : m;
+    if (magnitude > (std::uint64_t{1} << 53)) {
+        n.wide = magnitude;
+    }
+    return n;
+}
+
+int compare_num(const Num& a, const Num& b) noexcept {
+    if (a.wide == 0 && b.wide == 0) {
+        return a.value < b.value ? -1 : (a.value > b.value ? 1 : 0);
+    }
+    if (a.wide != 0 && b.wide != 0) {
+        const bool na = a.value < 0;
+        const bool nb = b.value < 0;
+        if (na != nb) {
+            return na ? -1 : 1;
+        }
+        const int c = a.wide < b.wide ? -1 : (a.wide > b.wide ? 1 : 0);
+        return na ? -c : c;
+    }
+    // Exactly one side is a wide integer, with magnitude in (2^53, 2^64). By the
+    // invariant the other side's magnitude is at most 2^53 or at least 2^64.
+    const Num& w = a.wide != 0 ? a : b;
+    const Num& o = a.wide != 0 ? b : a;
+    int c; // order of w relative to o
+    if (std::fabs(o.value) >= kTwo64) {
+        c = o.value > 0 ? -1 : 1;
+    } else if (std::isnan(o.value)) {
+        c = 0;
+    } else {
+        c = w.value > 0 ? 1 : -1;
+    }
+    return a.wide != 0 ? c : -c;
+}
+
+bool parse_num(std::string_view text, Num& out) noexcept {
+    double d;
+    if (!json::parse_number(text, d)) {
+        return false;
+    }
+    bool negative = false;
+    std::uint64_t magnitude = 0;
+    if (std::fabs(d) >= kTwo53 && json::parse_integer(text, negative, magnitude) &&
+        magnitude > (std::uint64_t{1} << 53)) {
+        out = Num::of_integer(negative, magnitude);
+    } else {
+        out = Num::of_double(d);
+    }
+    return true;
+}
+
 const char* type_name(Type type) noexcept {
     switch (type) {
     case Type::Null:
@@ -27,6 +99,7 @@ Cell Cell::from(const Value& v) {
     c.type = v.type;
     c.boolean = v.boolean;
     c.number = v.number;
+    c.wide = v.wide;
     if (v.type == Type::String) {
         c.text.assign(v.text);
     }
@@ -38,6 +111,7 @@ Value Cell::view() const noexcept {
     v.type = type;
     v.boolean = boolean;
     v.number = number;
+    v.wide = wide;
     if (type == Type::String) {
         v.text = text;
     }
@@ -58,6 +132,17 @@ Truth truth(const Value& v) noexcept {
     return Truth::Unknown;
 }
 
+bool to_num(const Value& v, Num& out) noexcept {
+    if (v.type == Type::Number) {
+        out = v.num();
+        return true;
+    }
+    if (v.type == Type::String) {
+        return parse_num(v.text, out);
+    }
+    return false;
+}
+
 bool to_number(const Value& v, double& out) noexcept {
     if (v.type == Type::Number) {
         out = v.number;
@@ -70,8 +155,6 @@ bool to_number(const Value& v, double& out) noexcept {
 }
 
 namespace {
-
-int three_way(double a, double b) noexcept { return a < b ? -1 : (a > b ? 1 : 0); }
 
 int three_way(std::string_view a, std::string_view b) noexcept {
     const int c = a.compare(b);
@@ -109,10 +192,10 @@ bool compare(const Value& a, const Value& b, int& order) noexcept {
         order = three_way(a.text, b.text);
         return true;
     }
-    double x;
-    double y;
-    if (to_number(a, x) && to_number(b, y)) {
-        order = three_way(x, y);
+    Num x;
+    Num y;
+    if (to_num(a, x) && to_num(b, y)) {
+        order = compare_num(x, y);
         return true;
     }
     return false;
@@ -128,7 +211,7 @@ int sort_compare(const Value& a, const Value& b) noexcept {
     case Type::Bool:
         return static_cast<int>(a.boolean) - static_cast<int>(b.boolean);
     case Type::Number:
-        return three_way(a.number, b.number);
+        return compare_num(a.num(), b.num());
     case Type::String:
         return three_way(a.text, b.text);
     case Type::Null:
@@ -167,6 +250,19 @@ std::string format_number_display(double v) {
     return s;
 }
 
+std::string format_num(const Num& n) {
+    if (n.wide == 0) {
+        return format_number(n.value);
+    }
+    char buf[32];
+    const auto res = std::to_chars(buf, buf + sizeof buf, n.wide);
+    return (n.value < 0 ? "-" : "") + std::string(buf, res.ptr);
+}
+
+std::string format_num_display(const Num& n) {
+    return n.wide == 0 ? format_number_display(n.value) : format_num(n);
+}
+
 void append_text(const Value& v, std::string& out) {
     switch (v.type) {
     case Type::Null:
@@ -175,7 +271,7 @@ void append_text(const Value& v, std::string& out) {
         out += v.boolean ? "true" : "false";
         break;
     case Type::Number:
-        out += format_number(v.number);
+        out += format_num(v.num());
         break;
     case Type::String:
         out.append(v.text);

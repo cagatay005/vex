@@ -7,6 +7,7 @@
 #include "vex/json/extract.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -79,5 +80,22 @@ std::vector<std::string_view> split_records(std::string_view data, std::size_t r
 // order, so the output is the same for every thread count.
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats);
+
+// True when result rows are final as soon as they are found: no aggregates and
+// no ORDER BY. Such queries can be streamed with execute_stream.
+bool streamable(const Plan& plan) noexcept;
+
+// Receives final rows (visible columns only) in output order. Return false to
+// stop the scan.
+using RowSink = std::function<bool(std::vector<Cell>&& row)>;
+
+// Runs a streamable plan and hands every result row to `sink` as soon as all
+// rows before it are known. Produces exactly the rows of execute(), in the same
+// order, for every thread count. The input is cut into chunks of bounded size and
+// workers run at most a few chunks ahead of the output, so memory does not grow
+// with the input or the result. If `sink` throws, the scan stops, the workers are
+// joined and the exception is rethrown.
+void execute_stream(const Plan& plan, std::string_view data, const ExecOptions& options,
+                    ExecStats& stats, const RowSink& sink);
 
 } // namespace vex::exec

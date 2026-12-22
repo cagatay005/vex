@@ -14,12 +14,14 @@ FROM 'file' [FORMAT jsonl|lines|binary] [SCHEMA 'schema-file']
 ```
 
 Keywords are case-insensitive. Text after `--` is a comment up to the end of the line.
+Parentheses, `NOT` and unary minus may nest up to 64 levels and an expression may be up
+to 256 levels deep; longer `AND`/`OR` chains are always fine (they are built balanced).
 
 ## Values and fields
 
 | written as | meaning |
 |---|---|
-| `42`, `3.5`, `1e3` | number (double) |
+| `42`, `3.5`, `1e3` | number (double; integers up to 2^64 − 1 stay exact, see below) |
 | `'text'` or `"text"` | string; `''` or `\'` is a quote, `\\` a backslash, `\n` `\t` control characters. Any other `\x` sequence is kept as written, so regex escapes (`'\d+'`) survive |
 | `TRUE`, `FALSE`, `NULL` | booleans and NULL |
 | `level`, `http.status` | field; dots descend into nested JSON objects |
@@ -29,6 +31,12 @@ Keywords are case-insensitive. Text after `--` is a comment up to the end of the
 
 Paths in `FROM` and `SCHEMA` are taken literally: the `\n` in `'C:\logs\new.jsonl'`
 does not become a newline. Only `''` turns into a single quote.
+
+Numbers are doubles, which hold every integer up to 2^53. Integers beyond that, up to
+2^64 − 1 in magnitude (64-bit IDs, nanosecond timestamps, `u64`/`i64` binary fields),
+also keep their exact value: comparisons, `GROUP BY`, `ORDER BY`, `MIN`, `MAX`, `SUM`
+and every output format use it, so `9007199254740993` and `9007199254740992` are
+different values. Arithmetic and `AVG` compute with doubles.
 
 How JSON values are converted: number → number, string → string (escapes decoded,
 `\u00e7` included), `true/false` → boolean, `null` and missing fields → NULL, objects
@@ -108,7 +116,7 @@ numbers < strings. Without `ORDER BY`, scanning stops as soon as `LIMIT` is reac
 | `(?i)` | at the very start: ASCII case-insensitive |
 
 Not supported (with a clear error message): backreferences, lookaround, `\b`, `^`/`$`
-inside a group.
+inside a group. Groups nest up to 64 levels.
 
 The engine is chosen automatically. The literal every match must contain is searched
 with SIMD first. Then the DFA's x86-64 JIT code runs; without a JIT the table DFA is
@@ -139,3 +147,7 @@ as malformed. `SELECT *` returns every field of the schema.
   shortened, columns are aligned by UTF-8 display width.
 - `csv`: RFC 4180 quoting, full precision; NULL becomes an empty cell.
 - `json` (array) and `jsonl` (one object per line): full precision; NULL becomes `null`.
+
+Without aggregates and `ORDER BY`, `csv`, `json` and `jsonl` rows are written while the
+file is being scanned, in input order. If the output cannot be written (for example
+because the disk is full), vex stops and exits with code 1.

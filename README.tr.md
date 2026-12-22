@@ -137,7 +137,7 @@ Ortam değişkenleri: `VEX_ISA=sse2` SIMD seviyesini seçer, `VEX_JIT=0` JIT'i k
 
 ### grep gibi kullanım ve hata mesajları
 
-`-o jsonl` eşleşen kayıtları akış halinde verir. Sözdizimi ve anlam hataları `^` ile
+`-o jsonl` eşleşen kayıtları dosya taranırken, bulundukça yazar. Sözdizimi ve anlam hataları `^` ile
 tam yerini gösterir:
 
 <p align="center">
@@ -206,13 +206,21 @@ Aynı test paketi gerçek bir Windows 11 makinesinde de çalıştırıldı:
 ## Bilinen sınırlar
 
 - Yalnızca x86-64 için yazıldı. JIT x86-64 kodu üretir; SIMD dosyaları x86 intrinsics kullanır.
-- Girdi bir dosya olmalı; stdin ve boru (pipe) desteklenmiyor (`mmap` gerekir).
+- Girdi bir dosya olmalı; stdin ve boru (pipe) desteklenmiyor (`mmap` gerekir). Dosya
+  okunurken kısaltılırsa (log rotation), vex çökmez ve eksik sonucu tammış gibi yazmaz;
+  hata mesajıyla, 1 koduyla durur.
+- İfadelerde parantez, `NOT` ve eksi işareti en fazla 64 seviye iç içe olabilir, ağaç
+  derinliği en fazla 256'dır; `AND`/`OR` zincirleri istenen uzunlukta olabilir. Regex
+  grupları en fazla 64 seviye iç içe olabilir.
 - Regex: geri başvuru (backreference), lookaround ve `\b` yok. `^`/`$` yalnızca desenin
   (veya en üst düzey bir alternatifin) başında/sonunda kullanılabilir. `.` bir UTF-8
   karakterine, `\w \d \s` yalnızca ASCII'ye karşılık gelir.
-- `ORDER BY` ve tablo çıktısı sonuçları bellekte toplar. Çok büyük çıktılar için
-  `LIMIT` veya `-o csv` kullanın.
-- 2^53'ten büyük 64 bit tamsayılar double'a çevrilirken hassasiyet kaybeder.
+- `-o csv`, `-o json` ve `-o jsonl`, satırları bulundukça yazar ve bellek kullanımı
+  sonuçla birlikte büyümez. Toplama fonksiyonu ya da `ORDER BY` içeren sorgular ve `table`
+  çıktısı ise sonucu önce bellekte toplar.
+- 2^64 − 1'e kadar olan tamsayılar (örneğin 64 bit kimlikler) karşılaştırmada,
+  `GROUP BY`, `ORDER BY`, `MIN`/`MAX`/`SUM` işlemlerinde ve çıktıda basamak kaybetmez.
+  Aritmetik (`+ - * /`) ve `AVG` double ile hesaplanır; 2^53'ü aşan sonuçları yuvarlanır.
 - `--stats` içindeki bozuk satır sayısı yalnızca okunan satırları kapsar. Ön filtrenin
   hiç okumadığı satırlar sayılmaz.
 

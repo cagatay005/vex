@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vex/exec/value.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -46,5 +48,7 @@ int schema_index(const BinarySchema& schema, std::string_view name) noexcept;
 
 // Reads field `f` from a record (no alignment requirement).
 double read_field(const char* record, const BinaryField& f) noexcept;
+// Exact value of a u64 or i64 field.
+Num read_integer_field(const char* record, const BinaryField& f) noexcept;
 
 } // namespace vex::exec

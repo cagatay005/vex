@@ -1,7 +1,9 @@
 #include "test.hpp"
 
 #include "vex/exec/output.hpp"
+#include "vex/util/platform.hpp"
 
+#include <cstdio>
 #include <string>
 
 using namespace vex::exec;
@@ -45,6 +47,46 @@ TEST_CASE("output: json escaping and nulls") {
                          "{\"name\":null,\"value\":0.3333333333333333}\n"));
     CHECK_EQ(render(ResultTable{{"x"}, {}}, OutputFormat::Json), std::string("[]\n"));
 }
+
+TEST_CASE("output: ResultWriter writes exactly what render produces") {
+    for (const auto format : {OutputFormat::Table, OutputFormat::Csv, OutputFormat::Json,
+                              OutputFormat::Jsonl}) {
+        for (int copies : {0, 1, 5000}) { // 5000 rows cross the internal flush size
+            ResultTable t;
+            t.columns = sample().columns;
+            for (int i = 0; i < copies; ++i) {
+                for (auto& row : sample().rows) {
+                    t.rows.push_back(row);
+                }
+            }
+            std::FILE* f = std::tmpfile();
+            CHECK(f != nullptr);
+            if (f == nullptr) {
+                return;
+            }
+            write_result(t, format, f);
+            std::string got(static_cast<std::size_t>(std::ftell(f)), '\0');
+            std::rewind(f);
+            CHECK_EQ(std::fread(got.data(), 1, got.size(), f), got.size());
+            std::fclose(f);
+            CHECK_EQ(got, render(t, format));
+        }
+    }
+}
+
+#if !VEX_WINDOWS
+TEST_CASE("output: a failed write throws instead of passing silently") {
+    std::FILE* full = std::fopen("/dev/full", "w");
+    if (full == nullptr) {
+        return; // no /dev/full on this system
+    }
+    for (const auto format : {OutputFormat::Table, OutputFormat::Csv, OutputFormat::Jsonl}) {
+        CHECK_THROWS(write_result(sample(), format, full));
+        std::clearerr(full);
+    }
+    std::fclose(full);
+}
+#endif
 
 TEST_CASE("output: table aligns by display width") {
     CHECK_EQ(render(sample(), OutputFormat::Table),

@@ -110,3 +110,38 @@ TEST_CASE("parser: errors point at the offending token") {
     CHECK_EQ(error_offset("SELECT a FROM 'x' extra"), std::size_t{18});
     CHECK_EQ(error_offset("SELECT a. FROM 'x'"), std::size_t{10});
 }
+
+TEST_CASE("parser: nesting and depth are bounded, not a stack overflow") {
+    auto repeat = [](const std::string& s, int n) {
+        std::string out;
+        for (int i = 0; i < n; ++i) {
+            out += s;
+        }
+        return out;
+    };
+    const std::string head = "SELECT a FROM 'x.jsonl' WHERE ";
+    // 62 parentheses inside the WHERE expression are fine; far more are an error.
+    CHECK(parse(head + repeat("(", 62) + "a = 1" + repeat(")", 62)).where != nullptr);
+    CHECK_THROWS(parse(head + repeat("(", 100000) + "a = 1" + repeat(")", 100000)));
+    CHECK_THROWS(parse(head + repeat("NOT ", 100000) + "TRUE"));
+    CHECK_THROWS(parse(head + repeat("- ", 100000) + "1 = 1"));
+    CHECK_THROWS(parse(head + repeat("1 + ", 100000) + "1 = 1"));
+    CHECK_THROWS(parse("SELECT " + repeat("1 * ", 300) + "1 FROM 'x.jsonl'"));
+    try {
+        parse(head + repeat("(", 1000) + "a" + repeat(")", 1000));
+    } catch (const QueryError& e) {
+        CHECK(std::string(e.what()).find("nested too deeply") != std::string::npos);
+    }
+}
+
+TEST_CASE("parser: long AND/OR chains are built balanced") {
+    std::string where;
+    for (int i = 0; i < 20000; ++i) {
+        where += (i > 0 ? " OR " : "") + std::string("a = ") + std::to_string(i);
+    }
+    const Query q = parse("SELECT a FROM 'x.jsonl' WHERE " + where);
+    CHECK(q.where->depth <= 20); // log2(20000) + leaves
+    // Operands keep their left-to-right order.
+    CHECK_EQ(roundtrip_expr("a OR b OR c OR d"), std::string("((a OR b) OR (c OR d))"));
+    CHECK_EQ(roundtrip_expr("a AND b AND c"), std::string("(a AND (b AND c))"));
+}

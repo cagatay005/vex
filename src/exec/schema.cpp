@@ -169,6 +169,18 @@ int schema_index(const BinarySchema& schema, std::string_view name) noexcept {
     return -1;
 }
 
+Num read_integer_field(const char* record, const BinaryField& f) noexcept {
+    const char* p = record + f.offset;
+    if (f.kind == BinaryField::Kind::U64) {
+        return Num::of_integer(false, load<std::uint64_t>(p));
+    }
+    const auto v = load<std::int64_t>(p);
+    // The magnitude of INT64_MIN does not fit in int64, but it does in uint64.
+    const std::uint64_t magnitude =
+        v < 0 ? std::uint64_t{0} - static_cast<std::uint64_t>(v) : static_cast<std::uint64_t>(v);
+    return Num::of_integer(v < 0, magnitude);
+}
+
 double read_field(const char* record, const BinaryField& f) noexcept {
     const char* p = record + f.offset;
     switch (f.kind) {

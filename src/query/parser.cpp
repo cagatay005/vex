@@ -1,9 +1,12 @@
 #include "vex/query/parser.hpp"
 
+#include "vex/json/extract.hpp"
+
 #include "vex/query/error.hpp"
 #include "vex/query/lexer.hpp"
 
 #include <cctype>
+#include <cmath>
 #include <charconv>
 #include <cstdlib>
 
@@ -115,30 +118,84 @@ public:
     }
 
 private:
-    ExprPtr expression() { return or_expr(); }
+    // Expression trees are walked recursively (here, by the planner, by both
+    // engines and by the destructor), so their size on the stack is bounded:
+    // nested parentheses / NOT / unary minus by kMaxNesting, the height of a tree
+    // by kMaxDepth. Both leave a wide margin even on a 1 MiB thread stack in debug
+    // builds. Chains of AND or OR are built balanced (they are associative), so
+    // `a = 1 OR a = 2 OR ...` with thousands of terms stays shallow.
+    static constexpr int kMaxNesting = 64;
+    static constexpr std::uint32_t kMaxDepth = 256;
 
-    ExprPtr or_expr() {
-        ExprPtr lhs = and_expr();
-        while (peek_keyword("OR")) {
-            const std::size_t at = advance().offset;
-            lhs = make_binary(BinaryOp::Or, std::move(lhs), and_expr(), at);
+    struct Nest {
+        Parser& p;
+        Nest(Parser& parser, std::size_t at) : p(parser) {
+            if (++p.nesting_ > kMaxNesting) {
+                throw QueryError("expression is nested too deeply (more than " +
+                                     std::to_string(kMaxNesting) + " levels)",
+                                 at);
+            }
         }
-        return lhs;
+        ~Nest() { --p.nesting_; }
+        Nest(const Nest&) = delete;
+        Nest& operator=(const Nest&) = delete;
+    };
+
+    ExprPtr limit_depth(ExprPtr e) {
+        if (e->depth > kMaxDepth) {
+            throw QueryError("expression is too deep (more than " + std::to_string(kMaxDepth) +
+                                 " levels); split it or use fewer nested operators",
+                             e->offset);
+        }
+        return e;
     }
 
-    ExprPtr and_expr() {
-        ExprPtr lhs = not_expr();
-        while (peek_keyword("AND")) {
-            const std::size_t at = advance().offset;
-            lhs = make_binary(BinaryOp::And, std::move(lhs), not_expr(), at);
-        }
-        return lhs;
+    ExprPtr unary_node(UnaryOp op, ExprPtr operand, std::size_t at) {
+        return limit_depth(make_unary(op, std::move(operand), at));
     }
+
+    ExprPtr binary_node(BinaryOp op, ExprPtr lhs, ExprPtr rhs, std::size_t at) {
+        return limit_depth(make_binary(op, std::move(lhs), std::move(rhs), at));
+    }
+
+    ExprPtr expression() {
+        const Nest nest(*this, peek().offset);
+        return or_expr();
+    }
+
+    // operands[i] OP operands[i+1] with the operator at ops[i], as a balanced tree.
+    ExprPtr balanced(BinaryOp op, std::vector<ExprPtr>& operands, const std::vector<std::size_t>& ops,
+                     std::size_t lo, std::size_t hi) {
+        if (hi - lo == 1) {
+            return std::move(operands[lo]);
+        }
+        const std::size_t mid = lo + (hi - lo) / 2;
+        ExprPtr left = balanced(op, operands, ops, lo, mid);
+        ExprPtr right = balanced(op, operands, ops, mid, hi);
+        return binary_node(op, std::move(left), std::move(right), ops[mid - 1]);
+    }
+
+    template <typename Next>
+    ExprPtr chain(const char* keyword, BinaryOp op, Next next) {
+        std::vector<ExprPtr> operands;
+        std::vector<std::size_t> ops;
+        operands.push_back((this->*next)());
+        while (peek_keyword(keyword)) {
+            ops.push_back(advance().offset);
+            operands.push_back((this->*next)());
+        }
+        return balanced(op, operands, ops, 0, operands.size());
+    }
+
+    ExprPtr or_expr() { return chain("OR", BinaryOp::Or, &Parser::and_expr); }
+
+    ExprPtr and_expr() { return chain("AND", BinaryOp::And, &Parser::not_expr); }
 
     ExprPtr not_expr() {
         if (peek_keyword("NOT")) {
             const std::size_t at = advance().offset;
-            return make_unary(UnaryOp::Not, not_expr(), at);
+            const Nest nest(*this, at);
+            return unary_node(UnaryOp::Not, not_expr(), at);
         }
         return comparison();
     }
@@ -177,24 +234,24 @@ private:
         case TokenKind::Keyword:
             if (t.text == "CONTAINS") {
                 advance();
-                return make_binary(BinaryOp::Contains, std::move(lhs), additive(), at);
+                return binary_node(BinaryOp::Contains, std::move(lhs), additive(), at);
             }
             if (t.text == "LIKE") {
                 advance();
-                return make_binary(BinaryOp::Like, std::move(lhs), additive(), at);
+                return binary_node(BinaryOp::Like, std::move(lhs), additive(), at);
             }
             if (t.text == "NOT" && peek(1).kind == TokenKind::Keyword &&
                 (peek(1).text == "LIKE" || peek(1).text == "CONTAINS")) {
                 advance();
                 const BinaryOp inner = advance().text == "LIKE" ? BinaryOp::Like : BinaryOp::Contains;
-                return make_unary(UnaryOp::Not,
-                                  make_binary(inner, std::move(lhs), additive(), at), at);
+                return unary_node(UnaryOp::Not,
+                                  binary_node(inner, std::move(lhs), additive(), at), at);
             }
             if (t.text == "IS") {
                 advance();
                 const bool negated = accept_keyword("NOT");
                 expect_keyword("NULL");
-                return make_unary(negated ? UnaryOp::IsNotNull : UnaryOp::IsNull, std::move(lhs),
+                return unary_node(negated ? UnaryOp::IsNotNull : UnaryOp::IsNull, std::move(lhs),
                                   at);
             }
             return lhs;
@@ -202,7 +259,7 @@ private:
             return lhs;
         }
         advance();
-        return make_binary(op, std::move(lhs), additive(), at);
+        return binary_node(op, std::move(lhs), additive(), at);
     }
 
     ExprPtr additive() {
@@ -210,7 +267,7 @@ private:
         while (peek().kind == TokenKind::Plus || peek().kind == TokenKind::Minus) {
             const Token& t = advance();
             const BinaryOp op = t.kind == TokenKind::Plus ? BinaryOp::Add : BinaryOp::Sub;
-            lhs = make_binary(op, std::move(lhs), multiplicative(), t.offset);
+            lhs = binary_node(op, std::move(lhs), multiplicative(), t.offset);
         }
         return lhs;
     }
@@ -220,7 +277,7 @@ private:
         while (peek().kind == TokenKind::Star || peek().kind == TokenKind::Slash) {
             const Token& t = advance();
             const BinaryOp op = t.kind == TokenKind::Star ? BinaryOp::Mul : BinaryOp::Div;
-            lhs = make_binary(op, std::move(lhs), unary(), t.offset);
+            lhs = binary_node(op, std::move(lhs), unary(), t.offset);
         }
         return lhs;
     }
@@ -228,13 +285,14 @@ private:
     ExprPtr unary() {
         if (peek().kind == TokenKind::Minus) {
             const std::size_t at = advance().offset;
+            const Nest nest(*this, at);
             ExprPtr operand = unary();
             if (operand->kind == ExprKind::Literal && operand->literal.kind == LiteralKind::Number) {
                 operand->literal.number = -operand->literal.number;
                 operand->offset = at;
                 return operand;
             }
-            return make_unary(UnaryOp::Negate, std::move(operand), at);
+            return unary_node(UnaryOp::Negate, std::move(operand), at);
         }
         return primary();
     }
@@ -246,7 +304,18 @@ private:
             advance();
             char* end = nullptr;
             const double v = std::strtod(t.text.c_str(), &end);
-            return make_number(v, t.offset);
+            ExprPtr e = make_number(v, t.offset);
+            // Integers beyond 2^53 keep their exact magnitude (64-bit IDs).
+            const double m = std::fabs(v);
+            bool negative = false;
+            std::uint64_t magnitude = 0;
+            if (m >= 9007199254740992.0 && json::parse_integer(t.text, negative, magnitude) &&
+                magnitude > (std::uint64_t{1} << 53)) {
+                e->literal.wide = magnitude;
+            } else if (m > 9007199254740992.0 && m < 18446744073709551616.0) {
+                e->literal.wide = static_cast<std::uint64_t>(m);
+            }
+            return e;
         }
         case TokenKind::String:
             advance();
@@ -297,7 +366,7 @@ private:
             if (arg && contains_aggregate(*arg)) {
                 throw QueryError("aggregates cannot be nested", arg->offset);
             }
-            return make_aggregate(func, std::move(arg), first.offset);
+            return limit_depth(make_aggregate(func, std::move(arg), first.offset));
         }
         if (peek().kind == TokenKind::LParen) {
             throw QueryError("unknown function '" + first.text + "'", first.offset);
@@ -381,6 +450,7 @@ private:
 
     std::vector<Token> tokens_;
     std::size_t pos_ = 0;
+    int nesting_ = 0;
 };
 
 } // namespace

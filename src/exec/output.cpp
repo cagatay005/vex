@@ -1,6 +1,8 @@
 #include "vex/exec/output.hpp"
 
+#include <cerrno>
 #include <cmath>
+#include <cstring>
 
 namespace vex::exec {
 
@@ -37,7 +39,7 @@ std::string table_text(const Cell& c) {
     case Type::Bool:
         return c.boolean ? "true" : "false";
     case Type::Number:
-        return format_number_display(c.number);
+        return format_num_display(Num{c.number, c.wide});
     case Type::String: {
         std::string s = c.text;
         for (auto& ch : s) {
@@ -110,7 +112,7 @@ std::string csv_field(const Cell& c) {
     case Type::Bool:
         return c.boolean ? "true" : "false";
     case Type::Number:
-        return format_number(c.number);
+        return format_num(Num{c.number, c.wide});
     case Type::String:
         s = c.text;
         break;
@@ -178,7 +180,7 @@ void json_value(const Cell& c, std::string& out) {
         out += c.boolean ? "true" : "false";
         break;
     case Type::Number:
-        out += std::isfinite(c.number) ? format_number(c.number) : "null";
+        out += std::isfinite(c.number) ? format_num(Num{c.number, c.wide}) : "null";
         break;
     case Type::String:
         json_string(c.text, out);
@@ -186,13 +188,14 @@ void json_value(const Cell& c, std::string& out) {
     }
 }
 
-void json_object(const ResultTable& t, const std::vector<Cell>& row, std::string& out) {
+void json_object(const std::vector<std::string>& columns, const std::vector<Cell>& row,
+                 std::string& out) {
     out += '{';
-    for (std::size_t c = 0; c < t.columns.size(); ++c) {
+    for (std::size_t c = 0; c < columns.size(); ++c) {
         if (c > 0) {
             out += ',';
         }
-        json_string(t.columns[c], out);
+        json_string(columns[c], out);
         out += ':';
         json_value(row[c], out);
     }
@@ -224,44 +227,107 @@ bool parse_output_format(std::string_view name, OutputFormat& out) noexcept {
     return true;
 }
 
-std::string render(const ResultTable& t, OutputFormat format) {
-    std::string out;
-    switch (format) {
-    case OutputFormat::Table:
-        return render_table(t);
-    case OutputFormat::Csv:
-        for (std::size_t c = 0; c < t.columns.size(); ++c) {
-            out += (c > 0 ? "," : "") + csv_header(t.columns[c]);
+static void begin_text(const std::vector<std::string>& columns, OutputFormat format, std::string& out) {
+    if (format == OutputFormat::Csv) {
+        for (std::size_t c = 0; c < columns.size(); ++c) {
+            out += (c > 0 ? "," : "") + csv_header(columns[c]);
         }
         out += '\n';
-        for (const auto& row : t.rows) {
-            for (std::size_t c = 0; c < row.size(); ++c) {
-                out += (c > 0 ? "," : "") + csv_field(row[c]);
-            }
-            out += '\n';
-        }
-        return out;
-    case OutputFormat::Json:
+    } else if (format == OutputFormat::Json) {
         out += '[';
-        for (std::size_t r = 0; r < t.rows.size(); ++r) {
-            out += r > 0 ? ",\n " : "";
-            json_object(t, t.rows[r], out);
-        }
-        out += "]\n";
-        return out;
-    case OutputFormat::Jsonl:
-        for (const auto& row : t.rows) {
-            json_object(t, row, out);
-            out += '\n';
-        }
-        return out;
     }
+}
+
+static void row_text(const std::vector<std::string>& columns, const std::vector<Cell>& row,
+              std::size_t index, OutputFormat format, std::string& out) {
+    switch (format) {
+    case OutputFormat::Table:
+        break;
+    case OutputFormat::Csv:
+        for (std::size_t c = 0; c < row.size(); ++c) {
+            out += (c > 0 ? "," : "") + csv_field(row[c]);
+        }
+        out += '\n';
+        break;
+    case OutputFormat::Json:
+        out += index > 0 ? ",\n " : "";
+        json_object(columns, row, out);
+        break;
+    case OutputFormat::Jsonl:
+        json_object(columns, row, out);
+        out += '\n';
+        break;
+    }
+}
+
+static void end_text(OutputFormat format, std::string& out) {
+    if (format == OutputFormat::Json) {
+        out += "]\n";
+    }
+}
+
+std::string render(const ResultTable& t, OutputFormat format) {
+    if (format == OutputFormat::Table) {
+        return render_table(t);
+    }
+    std::string out;
+    begin_text(t.columns, format, out);
+    for (std::size_t r = 0; r < t.rows.size(); ++r) {
+        row_text(t.columns, t.rows[r], r, format, out);
+    }
+    end_text(format, out);
     return out;
 }
 
+ResultWriter::ResultWriter(std::FILE* out, OutputFormat format, std::vector<std::string> columns)
+    : out_(out), format_(format) {
+    table_.columns = std::move(columns);
+    begin_text(table_.columns, format_, buffer_);
+}
+
+void ResultWriter::add(std::vector<Cell>&& row) {
+    if (format_ == OutputFormat::Table) {
+        table_.rows.push_back(std::move(row)); // column widths need every row first
+        return;
+    }
+    row_text(table_.columns, row, rows_++, format_, buffer_);
+    if (buffer_.size() >= kFlushBytes) {
+        flush_buffer();
+    }
+}
+
+void ResultWriter::finish() {
+    if (format_ == OutputFormat::Table) {
+        buffer_ += render_table(table_);
+        table_.rows.clear();
+    } else {
+        end_text(format_, buffer_);
+    }
+    flush_buffer();
+    if (std::fflush(out_) != 0 || std::ferror(out_) != 0) {
+        throw WriteError(errno);
+    }
+}
+
+void ResultWriter::flush_buffer() {
+    if (!buffer_.empty() &&
+        std::fwrite(buffer_.data(), 1, buffer_.size(), out_) != buffer_.size()) {
+        throw WriteError(errno);
+    }
+    buffer_.clear();
+}
+
+WriteError::WriteError(int error)
+    : std::runtime_error(std::string("error writing output: ") +
+                         (error != 0 ? std::strerror(error) : "unknown error")),
+      code_(error) {}
+
 void write_result(const ResultTable& table, OutputFormat format, std::FILE* out) {
-    const std::string text = render(table, format);
-    std::fwrite(text.data(), 1, text.size(), out);
+    ResultWriter writer(out, format, table.columns);
+    for (const auto& row : table.rows) {
+        writer.add(std::vector<Cell>(row));
+    }
+    writer.finish();
 }
 
 } // namespace vex::exec

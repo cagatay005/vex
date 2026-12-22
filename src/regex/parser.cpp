@@ -129,6 +129,9 @@ private:
 
     [[noreturn]] void fail(const std::string& message) const { throw RegexError(message, pos_); }
 
+    static constexpr int kMaxGroupNesting = 64;
+    int groups_ = 0; // currently open groups
+
     // Concatenation up to '|', ')' or the end. At top level a '$' may end it.
     Ast sequence(bool top_level, bool& anchored_end) {
         Ast seq;
@@ -274,6 +277,11 @@ private:
         const char c = peek();
         switch (c) {
         case '(': {
+            // Every later pass walks the AST recursively: bound the nesting.
+            if (++groups_ > kMaxGroupNesting) {
+                fail("groups are nested too deeply (more than " + std::to_string(kMaxGroupNesting) +
+                     " levels)");
+            }
             ++pos_;
             if (peek() == '?') {
                 if (p_.substr(pos_, 2) != "?:") {
@@ -287,6 +295,7 @@ private:
                 fail("missing ')'");
             }
             ++pos_;
+            --groups_;
             return inner;
         }
         case '[':

@@ -15,12 +15,15 @@ FROM 'dosya' [FORMAT jsonl|lines|binary] [SCHEMA 'şema-dosyası']
 
 Anahtar kelimeler büyük/küçük harf duyarsızdır. `--` ile başlayan kısım satır sonuna
 kadar yorumdur.
+Parantez, `NOT` ve eksi işareti en fazla 64 seviye iç içe olabilir, bir ifadenin derinliği
+en fazla 256 seviyedir; daha uzun `AND`/`OR` zincirleri her zaman geçerlidir (dengeli
+ağaç olarak kurulur).
 
 ## Değerler ve alanlar
 
 | yazım | anlamı |
 |---|---|
-| `42`, `3.5`, `1e3` | sayı (double) |
+| `42`, `3.5`, `1e3` | sayı (double; 2^64 − 1'e kadar tamsayılar kesin kalır, aşağıya bakın) |
 | `'metin'` veya `"metin"` | metin; `''` veya `\'` tırnak, `\\` ters bölü, `\n` `\t` kontrol karakteri. Diğer `\x` dizileri olduğu gibi kalır, böylece regex kaçışları (`'\d+'`) bozulmaz |
 | `TRUE`, `FALSE`, `NULL` | mantıksal değerler ve NULL |
 | `level`, `http.status` | alan; noktalar iç içe JSON nesnelerine iner |
@@ -30,6 +33,13 @@ kadar yorumdur.
 
 `FROM` ve `SCHEMA` içindeki yollar olduğu gibi alınır. `'C:\logs\new.jsonl'` içindeki
 `\n` satır sonuna dönüşmez. Yalnızca `''` tek tırnağa dönüşür.
+
+Sayılar double olarak tutulur; double 2^53'e kadar her tamsayıyı tam gösterir. Bunun
+ötesindeki, mutlak değeri 2^64 − 1'e kadar olan tamsayılar (64 bit kimlikler, nanosaniye
+zaman damgaları, ikili `u64`/`i64` alanları) kesin değerlerini de korur: karşılaştırma,
+`GROUP BY`, `ORDER BY`, `MIN`, `MAX`, `SUM` ve tüm çıktı biçimleri bu değeri kullanır;
+yani `9007199254740993` ile `9007199254740992` farklı değerlerdir. Aritmetik ve `AVG`
+double ile hesaplanır.
 
 JSON değerlerinin dönüşümü: sayı → sayı, metin → metin (kaçışlar çözülür, `\u00e7`
 dahil), `true/false` → mantıksal, `null` ve olmayan alan → NULL, nesne ve dizi → ham
@@ -110,7 +120,7 @@ true < sayılar < metinler. `ORDER BY` yoksa `LIMIT`'e ulaşıldığında tarama
 | `(?i)` | desenin başında: ASCII büyük/küçük harf duyarsız |
 
 Desteklenmeyenler (açık hata mesajı verilir): geri başvurular, lookaround, `\b`,
-grubun içinde `^`/`$`.
+grubun içinde `^`/`$`. Gruplar en fazla 64 seviye iç içe olabilir.
 
 Motor seçimi otomatiktir. Önce desenin zorunlu literali SIMD ile aranır. Sonra DFA'nın
 x86-64 JIT kodu çalışır; JIT yoksa tablo DFA'sı, DFA çok büyükse (4096 durumdan fazla)
@@ -140,3 +150,7 @@ olarak sayılır. `SELECT *` şemadaki tüm alanları verir.
   kısaltılır, sütunlar UTF-8 genişliğine göre hizalanır.
 - `csv`: RFC 4180 tırnaklama, tam hassasiyet; NULL boş hücre olur.
 - `json` (dizi) ve `jsonl` (satır başına bir nesne): tam hassasiyet; NULL `null` olur.
+
+Toplama fonksiyonu ve `ORDER BY` yoksa `csv`, `json` ve `jsonl` satırları dosya
+taranırken, girdi sırasıyla yazılır. Çıktı yazılamazsa (örneğin disk doluysa) vex durur ve
+1 koduyla çıkar.

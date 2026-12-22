@@ -10,12 +10,37 @@ enum class Type : std::uint8_t { Null, Bool, Number, String };
 
 const char* type_name(Type type) noexcept;
 
+// A number. Doubles hold every integer up to 2^53 exactly; beyond that, distinct
+// integers such as 64-bit IDs would collapse into one double. So an integer whose
+// magnitude is above 2^53 and below 2^64 also keeps its exact magnitude in `wide`
+// (the sign is the sign of `value`, which holds the nearest double). `wide` is 0
+// for every other number.
+//
+// Invariant: every number that is an integer in that range has `wide` set, however
+// it was made (read exactly from the input, or computed as a double). Two numbers
+// are therefore equal exactly when both `value` and `wide` are equal.
+struct Num {
+    double value = 0.0;
+    std::uint64_t wide = 0;
+
+    static Num of_double(double d) noexcept;                             // keeps the invariant
+    static Num of_integer(bool negative, std::uint64_t magnitude) noexcept; // exact
+    bool operator==(const Num& o) const noexcept { return value == o.value && wide == o.wide; }
+};
+
+// Exact three-way comparison (-1/0/1). NaN compares equal to everything.
+int compare_num(const Num& a, const Num& b) noexcept;
+
+// Parses a JSON number exactly: integers below 2^64 in magnitude keep every digit.
+bool parse_num(std::string_view text, Num& out) noexcept;
+
 // Non-owning runtime value. String views point into the mapped file or into a
 // scratch buffer that outlives the current row.
 struct Value {
     Type type = Type::Null;
     bool boolean = false;
     double number = 0.0;
+    std::uint64_t wide = 0; // see Num
     std::string_view text;
 
     static Value null() noexcept { return {}; }
@@ -25,12 +50,15 @@ struct Value {
         v.boolean = b;
         return v;
     }
-    static Value of_number(double n) noexcept {
+    static Value of_number(double n) noexcept { return of_num(Num::of_double(n)); }
+    static Value of_num(const Num& n) noexcept {
         Value v;
         v.type = Type::Number;
-        v.number = n;
+        v.number = n.value;
+        v.wide = n.wide;
         return v;
     }
+    Num num() const noexcept { return Num{number, wide}; }
     static Value of_string(std::string_view s) noexcept {
         Value v;
         v.type = Type::String;
@@ -44,10 +72,12 @@ struct Cell {
     Type type = Type::Null;
     bool boolean = false;
     double number = 0.0;
+    std::uint64_t wide = 0; // see Num
     std::string text;
 
     static Cell from(const Value& v);
     Value view() const noexcept;
+    Num num() const noexcept { return Num{number, wide}; }
 };
 
 // Three-valued logic: NULL makes a condition Unknown, which WHERE treats as false.
@@ -56,7 +86,9 @@ enum class Truth { False, True, Unknown };
 Truth truth(const Value& v) noexcept;
 
 // Numbers are numbers; strings convert when the whole string is a JSON number
-// ("500" -> 500). Bools and NULL do not convert.
+// ("500" -> 500). Bools and NULL do not convert. to_num keeps large integers exact;
+// to_number gives the double used for arithmetic.
+bool to_num(const Value& v, Num& out) noexcept;
 bool to_number(const Value& v, double& out) noexcept;
 
 // Comparison rules (documented in docs/QUERY.md):
@@ -75,6 +107,9 @@ int sort_compare(const Value& a, const Value& b) noexcept;
 std::string format_number(double v);
 // Rounded for humans: at most 6 decimals, trailing zeros removed.
 std::string format_number_display(double v);
+// The same, but integers beyond 2^53 print every digit.
+std::string format_num(const Num& n);
+std::string format_num_display(const Num& n);
 
 // Text form used by regex/LIKE/CONTAINS on non-string values. Appends to `out`.
 void append_text(const Value& v, std::string& out);

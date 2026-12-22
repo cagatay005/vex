@@ -575,4 +575,82 @@ bool parse_number(std::string_view text, double& out) noexcept {
     return true;
 }
 
+bool parse_integer(std::string_view text, bool& negative, std::uint64_t& magnitude) noexcept {
+    if (!is_json_number(text)) {
+        return false;
+    }
+    std::size_t i = 0;
+    negative = text[0] == '-';
+    i += negative ? 1 : 0;
+    // Significant digits (integer and fraction part), then the power of ten.
+    std::string_view int_part;
+    std::string_view frac_part;
+    const std::size_t int_start = i;
+    while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+        ++i;
+    }
+    int_part = text.substr(int_start, i - int_start);
+    if (i < text.size() && text[i] == '.') {
+        const std::size_t frac_start = ++i;
+        while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+            ++i;
+        }
+        frac_part = text.substr(frac_start, i - frac_start);
+    }
+    long long exponent = 0;
+    if (i < text.size()) { // 'e' or 'E'
+        ++i;
+        const bool exp_negative = text[i] == '-';
+        if (text[i] == '+' || text[i] == '-') {
+            ++i;
+        }
+        for (; i < text.size(); ++i) {
+            if (exponent < 100000) { // larger exponents cannot give a 64-bit integer
+                exponent = exponent * 10 + (text[i] - '0');
+            }
+        }
+        exponent = exp_negative ? -exponent : exponent;
+    }
+    exponent -= static_cast<long long>(frac_part.size());
+
+    // Value = digits * 10^exponent. Leading zeros do not count; trailing zeros
+    // move into the exponent so that "1500e-2" is recognised as 15.
+    std::size_t total = int_part.size() + frac_part.size();
+    auto digit_at = [&](std::size_t k) {
+        return k < int_part.size() ? int_part[k] : frac_part[k - int_part.size()];
+    };
+    while (total > 0 && digit_at(total - 1) == '0' && exponent < 0) {
+        --total;
+        ++exponent;
+    }
+    if (exponent < 0) {
+        // A non-zero digit remains below the decimal point: not an integer,
+        // unless every digit is zero (the value is 0).
+        for (std::size_t k = 0; k < total; ++k) {
+            if (digit_at(k) != '0') {
+                return false;
+            }
+        }
+        magnitude = 0;
+        return true;
+    }
+    constexpr std::uint64_t kMax = ~std::uint64_t{0};
+    std::uint64_t v = 0;
+    for (std::size_t k = 0; k < total; ++k) {
+        const auto d = static_cast<std::uint64_t>(digit_at(k) - '0');
+        if (v > (kMax - d) / 10) {
+            return false;
+        }
+        v = v * 10 + d;
+    }
+    for (long long e = 0; e < exponent && v != 0; ++e) {
+        if (v > kMax / 10) {
+            return false;
+        }
+        v *= 10;
+    }
+    magnitude = v;
+    return true;
+}
+
 } // namespace vex::json

@@ -3,7 +3,9 @@
 #include "exec_helpers.hpp"
 #include "test.hpp"
 
+#include <chrono>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -37,10 +39,17 @@ std::string make_random_jsonl(std::mt19937& rng, int lines) {
             first = false;
         };
         if (rng() % 10 != 0) {
-            switch (rng() % 6) {
+            switch (rng() % 7) {
             case 0:
                 field("a", "null");
                 break;
+            case 6: { // integers that doubles cannot tell apart
+                const char* big[] = {"9007199254740993", "9007199254740992", "-9007199254740993",
+                                     "18446744073709551615", "18446744073709551616",
+                                     "9007199254740993.0", "\"9007199254740993\""};
+                field("a", big[rng() % 7]);
+                break;
+            }
             case 1:
                 field("a", "\"" + std::to_string(rng() % 50) + "\"");
                 break;
@@ -82,8 +91,12 @@ std::string random_operand(std::mt19937& rng) {
                               "'say \"hi\"'", "'çağ'", "'çay'",  "'beta'"};
         return lits[rng() % 9];
     }
-    case 3:
-        return "TRUE";
+    case 3: {
+        // 2^53 is exact as a double; the others are not, or only just.
+        const char* lits[] = {"TRUE", "TRUE", "TRUE", "9007199254740992", "9007199254740993",
+                              "18446744073709551615"};
+        return lits[rng() % 6];
+    }
     default:
         return fields[rng() % 5];
     }
@@ -188,6 +201,71 @@ TEST_CASE("engines: results do not depend on the thread count") {
     }
 }
 
+TEST_CASE("engines: streamed rows equal the collected result") {
+    using vex::exec::Engine;
+    std::mt19937 rng(9091);
+    for (int dataset = 0; dataset < 3; ++dataset) {
+        const std::string data = make_random_jsonl(rng, 2000 + dataset * 1100);
+        for (int q = 0; q < 120; ++q) {
+            std::string query = "SELECT a, b + 1 AS c, s, _line FROM 'd.jsonl'";
+            if (rng() % 6 != 0) {
+                query += " WHERE " + random_condition(rng, 0);
+            }
+            if (rng() % 2 == 0) {
+                query += " LIMIT " + std::to_string(rng() % 60);
+            }
+            vex::exec::ExecStats base_stats;
+            const std::string base = vex::test::run_csv(query, data, Engine::Row, 1, &base_stats);
+            for (const unsigned threads : {1u, 2u, 3u, 7u}) {
+                for (const Engine engine : {Engine::Row, Engine::Vector}) {
+                    vex::exec::ExecStats stats;
+                    const std::string got =
+                        vex::test::run_stream_csv(query, data, engine, threads, &stats);
+                    const bool full_scan = query.find("LIMIT") == std::string::npos;
+                    if (got != base || (full_scan && (stats.matched != base_stats.matched ||
+                                                      stats.records != base_stats.records))) {
+                        CHECK_EQ(query + " threads=" + std::to_string(threads),
+                                 std::string("(stream differs from execute)"));
+                        CHECK_EQ(got, base);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("engines: streaming stops when the sink says so or throws") {
+    using vex::exec::Engine;
+    std::string data;
+    for (int i = 0; i < 20000; ++i) {
+        data += "{\"i\":" + std::to_string(i) + "}\n";
+    }
+    const auto plan = vex::exec::make_plan(vex::query::parse("SELECT i FROM 'd.jsonl'"));
+    for (const unsigned threads : {1u, 4u}) {
+        vex::exec::ExecOptions options;
+        options.threads = threads;
+        options.min_bytes_per_thread = 0;
+        vex::exec::ExecStats stats;
+        int seen = 0;
+        vex::exec::execute_stream(plan, data, options, stats, [&](std::vector<vex::exec::Cell>&& row) {
+            CHECK_EQ(row[0].number, static_cast<double>(seen)); // input order
+            return ++seen < 1234;
+        });
+        CHECK_EQ(seen, 1234);
+
+        seen = 0;
+        CHECK_THROWS(vex::exec::execute_stream(plan, data, options, stats,
+                                               [&](std::vector<vex::exec::Cell>&&) -> bool {
+                                                   if (++seen == 5000) {
+                                                       throw std::runtime_error("disk full");
+                                                   }
+                                                   return true;
+                                               }));
+        CHECK_EQ(seen, 5000);
+    }
+}
+
 TEST_CASE("engines: split_lines makes line-aligned, covering chunks") {
     using vex::exec::split_lines;
     CHECK(split_lines("", 4).empty());
@@ -233,6 +311,27 @@ TEST_CASE("engines: candidate scanning counts every line") {
              std::string("COUNT(*)\n3\n"));
 }
 
+TEST_CASE("engines: candidate scanning stays linear with many escaped lines") {
+    // A rare literal plus many lines containing '\\' used to re-search the
+    // literal from every escaped line to the end of the data: quadratic time.
+    // 100k escaped lines (~4 MB) took tens of seconds; linear scanning takes
+    // milliseconds, so a generous bound still catches the regression.
+    using vex::exec::Engine;
+    std::string data;
+    for (int i = 0; i < 100000; ++i) {
+        data += "{\"level\":\"INFO\",\"msg\":\"a\\tb\"}\n";
+    }
+    data += "{\"level\":\"FATAL\",\"msg\":\"x\"}\n";
+    data += "{\"level\":\"F\\u0041TAL\",\"msg\":\"y\"}\n";
+    const auto start = std::chrono::steady_clock::now();
+    vex::exec::ExecStats stats;
+    CHECK_EQ(vex::test::run_csv("SELECT COUNT(*) FROM 'x.jsonl' WHERE level = 'FATAL'", data,
+                                Engine::Vector, 1, &stats),
+             std::string("COUNT(*)\n2\n"));
+    const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    CHECK(seconds < 5.0);
+}
+
 TEST_CASE("engines: lines format and empty input") {
     using vex::exec::Engine;
     const std::string text = "GET /a 200\nPOST /b 500\n\nGET /c 404\r\nlast";
@@ -241,5 +340,22 @@ TEST_CASE("engines: lines format and empty input") {
                           "SELECT line FROM 'x.log' ORDER BY line DESC LIMIT 2"}) {
         CHECK_EQ(vex::test::run_csv(q, text, Engine::Vector), vex::test::run_csv(q, text, Engine::Row));
         CHECK_EQ(vex::test::run_csv(q, "", Engine::Vector), vex::test::run_csv(q, "", Engine::Row));
+    }
+}
+
+TEST_CASE("engines: a long OR chain gives the same answer as a range") {
+    using vex::exec::Engine;
+    std::string data;
+    for (int i = 0; i < 3000; ++i) {
+        data += "{\"a\":" + std::to_string(i % 700) +
+                ",\"even\":" + (i % 700 % 2 == 0 ? "true" : "false") + "}\n";
+    }
+    std::string chain;
+    for (int i = 0; i < 4000; i += 2) { // even numbers only
+        chain += (i > 0 ? " OR " : "") + std::string("a = ") + std::to_string(i);
+    }
+    for (const auto engine : {Engine::Row, Engine::Vector}) {
+        CHECK_EQ(vex::test::run_csv("SELECT COUNT(*) FROM 'd.jsonl' WHERE " + chain, data, engine, 2),
+                 vex::test::run_csv("SELECT COUNT(*) FROM 'd.jsonl' WHERE even", data, engine, 1));
     }
 }

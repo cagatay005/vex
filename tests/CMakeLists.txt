@@ -14,6 +14,7 @@ add_executable(vex_tests
   test_engines.cpp
   test_aggregate.cpp
   test_binary.cpp
+  test_bigint.cpp
 )
 target_link_libraries(vex_tests PRIVATE vex_core vex_warnings)
 add_test(NAME vex_tests COMMAND vex_tests)
@@ -46,3 +47,11 @@ set_tests_properties(cli_explain_jit PROPERTIES PASS_REGULAR_EXPRESSION "jit\\("
 
 add_test(NAME cli_missing_file COMMAND vex "SELECT COUNT(*) FROM '/nonexistent/x.jsonl'")
 set_tests_properties(cli_missing_file PROPERTIES WILL_FAIL TRUE)
+
+# A full disk must not end in exit code 0 with a truncated result.
+if(EXISTS /dev/full)
+  add_test(NAME cli_write_error COMMAND sh -c "$<TARGET_FILE:vex> -o csv \"SELECT * FROM '${VEX_SAMPLE}'\" > /dev/full")
+  set_tests_properties(cli_write_error PROPERTIES WILL_FAIL TRUE)
+  add_test(NAME cli_write_error_message COMMAND sh -c "$<TARGET_FILE:vex> count '${VEX_SAMPLE}' > /dev/full")
+  set_tests_properties(cli_write_error_message PROPERTIES PASS_REGULAR_EXPRESSION "error writing output")
+endif()

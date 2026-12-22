@@ -31,6 +31,10 @@ void serialize(const Value& v, std::string& out) {
         char bytes[sizeof d];
         std::memcpy(bytes, &d, sizeof d);
         out.append(bytes, sizeof d);
+        // Distinct integers beyond 2^53 can share a double: add the exact value.
+        char wide[sizeof v.wide];
+        std::memcpy(wide, &v.wide, sizeof v.wide);
+        out.append(wide, sizeof v.wide);
         break;
     }
     case Type::String: {

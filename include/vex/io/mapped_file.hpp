@@ -28,12 +28,21 @@ public:
     bool empty() const noexcept { return size_ == 0; }
     std::string_view view() const noexcept { return {data_, size_}; }
 
+    // True if part of the file vanished while it was mapped, typically because it
+    // was truncated (log rotation) or the disk failed. Reading such a page would
+    // kill the process with SIGBUS; instead the missing pages read as zero bytes
+    // and this flag is set, so the caller can report that the result is incomplete.
+    // Only POSIX systems need this: Windows refuses to truncate a mapped file.
+    bool damaged() const noexcept;
+
 private:
-    MappedFile(const char* data, std::size_t size) noexcept : data_(data), size_(size) {}
+    MappedFile(const char* data, std::size_t size, int guard = -1) noexcept
+        : data_(data), size_(size), guard_(guard) {}
     void release() noexcept;
 
     const char* data_ = nullptr;
     std::size_t size_ = 0;
+    int guard_ = -1; // slot in the SIGBUS guard table (POSIX), -1 if none
 };
 
 } // namespace vex::io

@@ -81,8 +81,12 @@ Value eval(const Node& n, EvalContext& ctx) {
         return t == Truth::Unknown ? Value::null() : Value::of_bool(t == Truth::False);
     }
     case Op::Negate: {
-        double x;
-        return to_number(eval(*n.a, ctx), x) ? Value::of_number(-x) : Value::null();
+        Num x; // exact: negating a 64-bit ID keeps every digit
+        if (!to_num(eval(*n.a, ctx), x)) {
+            return Value::null();
+        }
+        x.value = -x.value;
+        return Value::of_num(x);
     }
     case Op::IsNull:
         return Value::of_bool(eval(*n.a, ctx).type == Type::Null);

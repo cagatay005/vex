@@ -31,6 +31,26 @@ namespace vex::exec {
 
 namespace {
 
+// Whether a comparison with three-way result `order` holds.
+bool holds(Op op, int order) noexcept {
+    switch (op) {
+    case Op::Eq:
+        return order == 0;
+    case Op::Ne:
+        return order != 0;
+    case Op::Lt:
+        return order < 0;
+    case Op::Le:
+        return order <= 0;
+    case Op::Gt:
+        return order > 0;
+    case Op::Ge:
+        return order >= 0;
+    default:
+        return false;
+    }
+}
+
 constexpr std::size_t kBatch = 1024;
 constexpr std::size_t kWords = kBatch / 64;
 
@@ -240,11 +260,19 @@ private:
         const char* const begin = data.data();
         const char* const end = begin + data.size();
         const char* pos = begin;
+        // Both searches cache their next position, so every byte is searched at
+        // most once per literal. Re-searching from `pos` on each escaped line made
+        // a rare literal with many escaped lines quadratic.
         const char* next_escape = nullptr; // cached position of the next '\\'
+        const char* next_hit = nullptr;    // cached position of the next literal
         n_ = 0;
         while (pos < end) {
-            const char* hit = simd::find_substring(pos, static_cast<std::size_t>(end - pos),
-                                                   lit.data(), lit.size());
+            if (next_hit == nullptr || next_hit < pos) {
+                const char* found = simd::find_substring(
+                    pos, static_cast<std::size_t>(end - pos), lit.data(), lit.size());
+                next_hit = found != nullptr ? found : end;
+            }
+            const char* hit = next_hit < end ? next_hit : nullptr;
             if (escapes) {
                 if (next_escape == nullptr || next_escape < pos) {
                     const void* b = std::memchr(pos, '\\', static_cast<std::size_t>(end - pos));
@@ -385,12 +413,14 @@ private:
         }
         active.for_each([&](std::size_t i) {
             const Value& v = value(i, slot);
-            double x;
+            Num x;
             if (v.type == Type::Null) {
                 cat[i] = 0;
-            } else if (to_number(v, x)) {
-                nums[i] = x;
-                cat[i] = 1;
+            } else if (to_num(v, x)) {
+                nums[i] = x.value;
+                // Integers beyond 2^53 can share a double with a different value:
+                // those rows are compared exactly, one by one.
+                cat[i] = x.wide == 0 ? 1 : 3;
             } else {
                 cat[i] = 2; // a value that does not compare with numbers
             }
@@ -398,7 +428,8 @@ private:
     }
 
     // Field op number: an AVX2 compare over the whole batch column.
-    Tri numeric_compare(Op op, std::size_t slot, double c, const Bits& active) {
+    Tri numeric_compare(Op op, std::size_t slot, const Num& literal, const Bits& active) {
+        const double c = literal.value;
         // Rows outside `active` may hold stale values from an earlier batch, so the
         // column is rebuilt from the valid rows (a superset of every `active`).
         prepare_numbers(slot, valid_rows());
@@ -406,17 +437,23 @@ private:
         kernels::compare_doubles(&numbers_[slot * kBatch], n_, c, to_cmp(op), cmp.w.data());
         Bits numeric;
         Bits other;
+        Bits exact_true;
+        Bits exact_false;
         const std::uint8_t* cat = &category_[slot * kBatch];
         active.for_each([&](std::size_t i) {
-            if (cat[i] == 1) {
+            if (cat[i] == 1 && literal.wide == 0) {
                 numeric.set(i);
             } else if (cat[i] == 2) {
                 other.set(i);
+            } else if (cat[i] != 0) { // a wide integer on either side
+                Num x;
+                to_num(value(i, slot), x);
+                (holds(op, compare_num(x, literal)) ? exact_true : exact_false).set(i);
             }
         });
         Tri r;
-        r.t = numeric & cmp;
-        r.f = numeric.minus(cmp);
+        r.t = (numeric & cmp) | exact_true;
+        r.f = numeric.minus(cmp) | exact_false;
         if (op == Op::Eq) {
             r.f = r.f | other; // never equal
         } else if (op == Op::Ne) {
@@ -470,12 +507,12 @@ private:
             const Node& lhs = *node.a;
             const Node& rhs = *node.b;
             if (lhs.op == Op::Field && rhs.op == Op::Literal && rhs.literal.type == Type::Number) {
-                return numeric_compare(node.op, static_cast<std::size_t>(lhs.index), rhs.literal.number,
+                return numeric_compare(node.op, static_cast<std::size_t>(lhs.index), rhs.literal.num(),
                                        active);
             }
             if (rhs.op == Op::Field && lhs.op == Op::Literal && lhs.literal.type == Type::Number) {
                 return numeric_compare(flip(node.op), static_cast<std::size_t>(rhs.index),
-                                       lhs.literal.number, active);
+                                       lhs.literal.num(), active);
             }
         }
         return generic(node, active);
