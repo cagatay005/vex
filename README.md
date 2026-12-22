@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/SIMD-AVX2-338ced" alt="AVX2">
   <img src="https://img.shields.io/badge/regex-JIT%20%E2%86%92%20x86--64-e76624" alt="JIT regex">
   <img src="https://img.shields.io/badge/dependencies-none-00a888" alt="No dependencies">
+  <a href="https://github.com/cagatay005/vex/releases/latest"><img src="https://img.shields.io/github/v/release/cagatay005/vex" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
@@ -81,6 +82,18 @@ The chart was measured on a 2-core Linux VM. On a 16-thread Windows 11 desktop t
 all tools were compared with each other and were identical; jq numbers and details:
 [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
+## Download
+
+Ready-made binaries are on the [Releases page](https://github.com/cagatay005/vex/releases/latest). Both are single, statically
+linked files with nothing to install:
+
+| platform | file | use |
+|---|---|---|
+| Windows x64 | `vex-<version>-windows-x86_64.zip` | unzip, then run `.\vex.exe` in PowerShell |
+| Linux x86-64 | `vex-<version>-linux-x86_64.tar.gz` | `tar -xzf` it, then run `./vex` (any distribution) |
+
+`SHA256SUMS.txt` on the same page lists the checksums of both files.
+
 ## Building
 
 Requirements: an x86-64 CPU, CMake 3.20+, a C++20 compiler (MSVC 2022, GCC 11+ or
@@ -95,8 +108,8 @@ ctest --test-dir build -C Release --output-on-failure
 .\build\src\Release\vex.exe --version
 ```
 
-A ready-made, dependency-free `vex.exe` and `vex_tests.exe` can be downloaded as the
-artifact of the `windows-mingw-cross` job in GitHub Actions on every push.
+Every push also builds a `vex.exe` and `vex_tests.exe` as the artifact of the
+`windows-mingw-cross` job in GitHub Actions.
 
 **Linux / WSL**
 
@@ -230,7 +243,7 @@ The same test suite was also run on a real Windows 11 machine:
 include/vex/   interfaces: io, simd, scan, json, query, regex, jit, exec, util
 src/           implementation and CLI
 tests/         dependency-free test harness, unit and differential tests
-tools/         JSONL and binary telemetry generators
+tools/         JSONL and binary telemetry generators, release-notes script
 bench/         line counting, regex engines, query engines, tool comparison
 docs/          query language, architecture, benchmarks, roadmap (Turkish in docs/tr/), README images
 cmake/         MinGW-w64 toolchain file

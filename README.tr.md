@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/SIMD-AVX2-338ced" alt="AVX2">
   <img src="https://img.shields.io/badge/regex-JIT%20%E2%86%92%20x86--64-e76624" alt="JIT regex">
   <img src="https://img.shields.io/badge/ba%C4%9F%C4%B1ml%C4%B1l%C4%B1k-yok-00a888" alt="Bağımlılık yok">
+  <a href="https://github.com/cagatay005/vex/releases/latest"><img src="https://img.shields.io/github/v/release/cagatay005/vex?label=s%C3%BCr%C3%BCm" alt="Son sürüm"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-blue" alt="Lisans: MIT"></a>
 </p>
 
@@ -81,7 +82,19 @@ aynı 1 GiB GROUP BY sorgusu **164 ms (6,11 GiB/s)** sürüyor (yukarıdaki ekra
 Bütün araçların cevapları birbiriyle karşılaştırıldı ve aynı çıktı; jq ölçümleri ve
 ayrıntılar: [docs/tr/BENCHMARKS.md](docs/tr/BENCHMARKS.md).
 
-## Kurulum
+## İndir
+
+Hazır ikili dosyalar [Releases sayfasında](https://github.com/cagatay005/vex/releases/latest). İkisi de tek, statik bağlanmış
+birer dosya; kurulum gerektirmez:
+
+| platform | dosya | kullanım |
+|---|---|---|
+| Windows x64 | `vex-<sürüm>-windows-x86_64.zip` | zip'i aç, PowerShell'de `.\vex.exe` ile çalıştır |
+| Linux x86-64 | `vex-<sürüm>-linux-x86_64.tar.gz` | `tar -xzf` ile aç, `./vex` ile çalıştır (her dağıtımda) |
+
+Aynı sayfadaki `SHA256SUMS.txt` iki dosyanın sağlama toplamlarını içerir.
+
+## Kaynaktan derleme
 
 Gereksinimler: x86-64 işlemci, CMake 3.20+, C++20 derleyici (MSVC 2022, GCC 11+ veya
 Clang 14+). AVX2 yoksa SSE2 ve skaler yollar otomatik kullanılır.
@@ -95,8 +108,8 @@ ctest --test-dir build -C Release --output-on-failure
 .\build\src\Release\vex.exe --version
 ```
 
-Hazır, bağımlılıksız `vex.exe` ve `vex_tests.exe`, her push'ta GitHub Actions'taki
-`windows-mingw-cross` işinin çıktısı (artifact) olarak indirilebilir.
+Her push'ta GitHub Actions'taki `windows-mingw-cross` işi de bir `vex.exe` ve
+`vex_tests.exe` üretir (artifact).
 
 **Linux / WSL**
 
@@ -230,7 +243,7 @@ Aynı test paketi gerçek bir Windows 11 makinesinde de çalıştırıldı:
 include/vex/   arayüzler: io, simd, scan, json, query, regex, jit, exec, util
 src/           uygulama ve CLI
 tests/         bağımlılıksız test altyapısı, birim ve karşılaştırma testleri
-tools/         JSONL ve ikili telemetri üreteçleri
+tools/         JSONL ve ikili telemetri üreteçleri, sürüm notu betiği
 bench/         satır sayımı, regex motorları, sorgu motorları, araç karşılaştırması
 docs/          sorgu dili, mimari, ölçümler, yol haritası (İngilizce; Türkçesi docs/tr/), README görselleri
 cmake/         MinGW-w64 araç zinciri dosyası

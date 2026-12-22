@@ -1,0 +1,136 @@
+name: release
+
+# Pushing a version tag (git tag v1.1.0 && git push --tags) builds vex for Linux
+# and Windows, runs the tests of each binary on its own platform, and publishes a
+# GitHub release with the binaries, their SHA-256 checksums and the notes for that
+# version from CHANGELOG.md. Nothing is published unless every step passes.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in CMakeLists.txt and CHANGELOG.md
+        id: version
+        run: |
+          version=$(sed -n 's/^project(vex VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version in CMakeLists.txt"
+            exit 1
+          fi
+          sh tools/release_notes.sh "$version" > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (statically linked, runs on any x86-64 Linux)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVEX_BUILD_BENCH=OFF \
+                -DCMAKE_EXE_LINKER_FLAGS=-static
+          cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          name=vex-${{ needs.check.outputs.version }}-linux-x86_64
+          test "$(build/src/vex --version)" = "vex ${{ needs.check.outputs.version }}"
+          mkdir "$name"
+          cp build/src/vex README.md LICENSE CHANGELOG.md "$name/"
+          strip "$name/vex"
+          tar -czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: vex-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  windows-build:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix zip
+      - name: Cross-compile (statically linked, needs no runtime DLLs)
+        run: |
+          cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake \
+                -DCMAKE_BUILD_TYPE=Release -DVEX_BUILD_BENCH=OFF
+          cmake --build build-win -j
+      - name: Package
+        run: |
+          name=vex-${{ needs.check.outputs.version }}-windows-x86_64
+          mkdir "$name"
+          cp build-win/src/vex.exe README.md LICENSE CHANGELOG.md "$name/"
+          x86_64-w64-mingw32-strip "$name/vex.exe"
+          zip -r "$name.zip" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: vex-*-windows-x86_64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-tests
+          path: build-win/tests/vex_tests.exe
+          if-no-files-found: error
+
+  windows-test:
+    needs: [check, windows-build]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4 # for tests/data/sample.jsonl
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-tests
+      - name: Test the packaged vex.exe on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ needs.check.outputs.version }}'
+          Expand-Archive "vex-$version-windows-x86_64.zip" -DestinationPath pkg
+          $vex = "pkg/vex-$version-windows-x86_64/vex.exe"
+          .\vex_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "vex_tests.exe failed" }
+          $got = & $vex --version
+          if ($got -ne "vex $version") { throw "unexpected version: $got" }
+          $rows = & $vex -o csv "SELECT COUNT(*) FROM 'tests/data/sample.jsonl'"
+          if (($rows -join ',') -ne 'COUNT(*),5') { throw "unexpected query result: $rows" }
+
+  publish:
+    needs: [check, linux, windows-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${{ needs.check.outputs.version }}
+          sh tools/release_notes.sh "$version" > notes.md
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "vex $version" --notes-file notes.md --verify-tag

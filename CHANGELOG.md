@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to vex are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [1.1.0] - 2026-12-22
+
+### Added
+- `-o csv`, `-o json` and `-o jsonl` write rows while the file is still being scanned
+  when the query has no aggregates and no `ORDER BY`. Rows keep their input order for
+  every thread count, and memory no longer grows with the result (a 1 GiB projection:
+  2.7 GiB peak heap before, about 43 MiB now).
+- Integers beyond 2^53 and up to 2^64 − 1, such as 64-bit IDs and nanosecond
+  timestamps, keep their exact value in comparisons, `GROUP BY`, `ORDER BY`, `MIN`,
+  `MAX`, `SUM` and every output format. This covers JSON numbers, query literals and
+  `u64`/`i64` binary fields.
+- English documentation by default, with the Turkish version in `README.tr.md` and
+  `docs/tr/`.
+- MIT license.
+- Ready-made Linux and Windows binaries on the GitHub Releases page.
+
+### Fixed
+- A rare literal combined with many lines that contain `\` made scanning quadratic:
+  `level = 'FATAL'` on 256 MiB took tens of seconds and now takes about 0.05 s.
+- A failed write (for example to a full disk) ended with exit code 0 and a truncated
+  result. vex now stops, reports the error and exits with code 1.
+- Distinct integers above 2^53 fell into one `GROUP BY` group and compared equal.
+- A file truncated while vex was reading it (log rotation) killed vex with SIGBUS. vex
+  now stops with an error and exit code 1, and never prints the incomplete result as
+  if it were complete.
+- Deeply nested expressions or regex groups overflowed the stack. Nesting is now
+  limited with a clear error message (see below).
+
+### Changed
+- Parentheses, `NOT` and unary minus nest up to 64 levels and an expression is at most
+  256 levels deep; regex groups nest up to 64 levels. `AND`/`OR` chains are built as
+  balanced trees, so chains of thousands of terms work.
+- `-o jsonl`, `-o csv` and `-o json` output is written through a checked buffer;
+  a closed pipe (`| head`) ends quietly with exit code 1.
+
+## 1.0.0 - 2026-12-21
+
+First release.
+
+### Added
+- SQL over raw files without loading them: `SELECT`, `WHERE`, `GROUP BY`, `ORDER BY`,
+  `LIMIT`, `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `LIKE`, `CONTAINS` and regex matching
+  (`=~`, `!~`) with SQL three-valued logic.
+- Inputs: JSONL with nested fields, plain-text lines and fixed-size binary records
+  described by a text schema.
+- Memory-mapped files, AVX2/SSE2 kernels chosen at run time, a lazy JSON extractor,
+  a line prefilter that searches literals across the whole block, and a vectorized
+  engine that works on 1024 rows at a time.
+- Regex engine with a Thompson NFA, a DFA and an x86-64 JIT compiler.
+- Parallel execution with results that do not depend on the thread count, and exactly
+  rounded `SUM`/`AVG`.
+- Output as a table, CSV, JSON or JSONL; `vex explain`, `vex count` and `--stats`.
+- Linux and Windows (MSVC and MinGW) builds with CI, sanitizers and differential tests.
+
+[1.1.0]: https://github.com/cagatay005/vex/releases/tag/v1.1.0
