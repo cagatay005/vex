@@ -1,140 +1,141 @@
-# vex sorgu dili
+# vex query language
 
-## Dilbilgisi
+[Türkçe](tr/QUERY.md)
+
+## Grammar
 
 ```
-SELECT ( * | ifade [AS ad] , ... )
-FROM 'dosya' [FORMAT jsonl|lines|binary] [SCHEMA 'şema-dosyası']
-[WHERE koşul]
-[GROUP BY ifade , ...]
-[ORDER BY ifade [ASC|DESC] , ...]
+SELECT ( * | expression [AS name] , ... )
+FROM 'file' [FORMAT jsonl|lines|binary] [SCHEMA 'schema-file']
+[WHERE condition]
+[GROUP BY expression , ...]
+[ORDER BY expression [ASC|DESC] , ...]
 [LIMIT n]
 ```
 
-Anahtar kelimeler büyük/küçük harf duyarsızdır. `--` ile başlayan kısım satır sonuna
-kadar yorumdur.
+Keywords are case-insensitive. Text after `--` is a comment up to the end of the line.
 
-## Değerler ve alanlar
+## Values and fields
 
-| yazım | anlamı |
+| written as | meaning |
 |---|---|
-| `42`, `3.5`, `1e3` | sayı (double) |
-| `'metin'` veya `"metin"` | metin; `''` veya `\'` tırnak, `\\` ters bölü, `\n` `\t` kontrol karakteri. Diğer `\x` dizileri olduğu gibi kalır, böylece regex kaçışları (`'\d+'`) bozulmaz |
-| `TRUE`, `FALSE`, `NULL` | mantıksal değerler ve NULL |
-| `level`, `http.status` | alan; noktalar iç içe JSON nesnelerine iner |
-| `` `garip anahtar` `` | boşluk veya özel karakter içeren anahtar |
-| `_line` | ham satırın tamamı (JSONL ve düz metin) |
-| `line` | düz metin biçiminde tek alan |
+| `42`, `3.5`, `1e3` | number (double) |
+| `'text'` or `"text"` | string; `''` or `\'` is a quote, `\\` a backslash, `\n` `\t` control characters. Any other `\x` sequence is kept as written, so regex escapes (`'\d+'`) survive |
+| `TRUE`, `FALSE`, `NULL` | booleans and NULL |
+| `level`, `http.status` | field; dots descend into nested JSON objects |
+| `` `odd key` `` | a key containing spaces or special characters |
+| `_line` | the whole raw line (JSONL and plain text) |
+| `line` | the single field of the plain-text format |
 
-`FROM` ve `SCHEMA` içindeki yollar olduğu gibi alınır. `'C:\logs\new.jsonl'` içindeki
-`\n` satır sonuna dönüşmez. Yalnızca `''` tek tırnağa dönüşür.
+Paths in `FROM` and `SCHEMA` are taken literally: the `\n` in `'C:\logs\new.jsonl'`
+does not become a newline. Only `''` turns into a single quote.
 
-JSON değerlerinin dönüşümü: sayı → sayı, metin → metin (kaçışlar çözülür, `\u00e7`
-dahil), `true/false` → mantıksal, `null` ve olmayan alan → NULL, nesne ve dizi → ham
-JSON metni.
+How JSON values are converted: number → number, string → string (escapes decoded,
+`\u00e7` included), `true/false` → boolean, `null` and missing fields → NULL, objects
+and arrays → their raw JSON text.
 
-## Operatörler (öncelik sırası, düşükten yükseğe)
+## Operators (by precedence, lowest first)
 
-| operatör | açıklama |
+| operator | description |
 |---|---|
 | `OR` | |
 | `AND` | |
 | `NOT` | |
-| `= != <> < <= > >=` | karşılaştırma (`==` da kabul edilir) |
-| `=~` `!~` | regex eşleşir / eşleşmez (desenin herhangi bir yerde geçmesi yeterli) |
-| `CONTAINS`, `NOT CONTAINS` | alt dizi içerir |
-| `LIKE`, `NOT LIKE` | SQL LIKE: `%` herhangi bir dizi, `_` tek karakter, tüm metin eşleşmeli |
+| `= != <> < <= > >=` | comparison (`==` is accepted too) |
+| `=~` `!~` | regex matches / does not match (the pattern may occur anywhere) |
+| `CONTAINS`, `NOT CONTAINS` | substring test |
+| `LIKE`, `NOT LIKE` | SQL LIKE: `%` any run, `_` one character, the whole text must match |
 | `IS NULL`, `IS NOT NULL` | |
-| `+ -` | toplama, çıkarma |
-| `* /` | çarpma, bölme (sıfıra bölme NULL verir) |
-| `-x` | eksi |
+| `+ -` | addition, subtraction |
+| `* /` | multiplication, division (division by zero gives NULL) |
+| `-x` | negation |
 
-`=~`, `!~` ve `LIKE` operatörlerinin sağ tarafı metin sabiti olmalıdır; bu sayede desen
-sorgu başında bir kez derlenir.
+The right side of `=~`, `!~` and `LIKE` must be a string literal, so the pattern is
+compiled once when the query starts.
 
-### NULL ve tür kuralları
+### NULL and type rules
 
-- vex SQL'deki üç değerli mantığı kullanır: NULL içeren bir karşılaştırma NULL verir.
-  `WHERE` yalnızca TRUE olan satırları geçirir. `NOT NULL` NULL'dur. `FALSE AND NULL`
-  FALSE'tur. `TRUE OR NULL` TRUE'dur.
-- İki taraf da sayıya çevrilebiliyorsa sayısal karşılaştırma yapılır. Tamamı JSON sayısı
-  olan metinler de sayı sayılır: `"500" = 500` doğrudur.
-- İki metin bayt sırasıyla karşılaştırılır (`'10' < '9'`).
-- Karşılaştırılamayan türlerde (ör. sayıya çevrilemeyen bir metinle bir sayı, ya da
-  mantıksal bir değerle bir sayı) `=` FALSE, `!=` TRUE verir. Sıralama operatörleri ise
-  NULL verir.
-- Regex, LIKE ve CONTAINS sayı ve mantıksal değerleri metin biçimleri üzerinden test
-  eder (`status =~ '^5'`).
+- vex uses SQL's three-valued logic: a comparison involving NULL is NULL. `WHERE` only
+  keeps rows that are TRUE. `NOT NULL` is NULL, `FALSE AND NULL` is FALSE, `TRUE OR NULL`
+  is TRUE.
+- If both sides convert to numbers, the comparison is numeric. Strings that are a
+  complete JSON number count as numbers: `"500" = 500` is true.
+- Two strings compare byte by byte (`'10' < '9'`).
+- Types that cannot be compared (a non-numeric string and a number, or a boolean and a
+  number) give FALSE for `=` and TRUE for `!=`; ordering operators give NULL.
+- Regex, LIKE and CONTAINS test numbers and booleans through their text form
+  (`status =~ '^5'`).
 
-## Aggregate'ler
+## Aggregates
 
-| fonksiyon | sonuç |
+| function | result |
 |---|---|
-| `COUNT(*)` | satır sayısı |
-| `COUNT(x)` | `x`'in NULL olmadığı satır sayısı |
-| `SUM(x)`, `AVG(x)` | sayıya çevrilebilen değerler üzerinden tam yuvarlanmış toplam / ortalama; değer yoksa NULL |
-| `MIN(x)`, `MAX(x)` | sayısal değer varsa sayısal sıra, yoksa metinlerin bayt sırası |
+| `COUNT(*)` | number of rows |
+| `COUNT(x)` | number of rows where `x` is not NULL |
+| `SUM(x)`, `AVG(x)` | exactly rounded sum / average over values that convert to numbers; NULL if there are none |
+| `MIN(x)`, `MAX(x)` | numeric order if any numeric value was seen, otherwise the byte order of strings |
 
-- Aggregate içeren bir sorguda, aggregate dışında kalan her alan `GROUP BY`'da aynen
-  geçmelidir. `SELECT a + 1 ... GROUP BY a + 1` geçerlidir.
-- `GROUP BY` olmayan bir aggregate sorgusu, boş girdide bile tek satır döndürür
+- In a query with aggregates, every field used outside an aggregate must appear in
+  `GROUP BY` exactly as written. `SELECT a + 1 ... GROUP BY a + 1` is valid.
+- An aggregate query without `GROUP BY` returns one row even on empty input
   (`COUNT(*) = 0`).
-- `ORDER BY` kullanılmazsa gruplar ilk görüldükleri sırayla gelir.
+- Without `ORDER BY`, groups come out in the order they were first seen.
 
-## ORDER BY ve LIMIT
+## ORDER BY and LIMIT
 
-`ORDER BY` şunlardan birini alabilir:
+`ORDER BY` accepts:
 
-- bir takma ad (`ORDER BY n DESC`),
-- bir sütun numarası (`ORDER BY 2`),
-- SELECT'teki bir ifadeyle aynı ifade,
-- başka herhangi bir ifade (gizli sütun olarak hesaplanır).
+- an alias (`ORDER BY n DESC`),
+- a column number (`ORDER BY 2`),
+- an expression identical to one in SELECT,
+- any other expression (computed as a hidden column).
 
-Sıralama kararlıdır. NULL'lar her iki yönde de sona gider. Türler arası sıra: false <
-true < sayılar < metinler. `ORDER BY` yoksa `LIMIT`'e ulaşıldığında tarama durur.
+Sorting is stable. NULLs go last in both directions. Order across types: false < true <
+numbers < strings. Without `ORDER BY`, scanning stops as soon as `LIMIT` is reached.
 
-## Düzenli ifadeler
+## Regular expressions
 
-| sözdizimi | anlamı |
+| syntax | meaning |
 |---|---|
-| `abc`, `\.`, `\\`, `\t`, `\n`, `\xHH` | sabitler |
-| `.` | herhangi bir UTF-8 karakteri |
-| `[abc]`, `[a-z]`, `[^0-9]`, `[çğış]` | karakter sınıfı; aralıklar ASCII olmalı |
-| `\d \w \s`, `\D \W \S` | ASCII rakam / kelime / boşluk ve tümleyenleri |
-| `( )`, `(?: )` | gruplama |
-| `a\|b` | seçenek |
-| `* + ? {n} {n,} {n,m}` | tekrar; sonda `?` (tembel) kabul edilir, sonucu değiştirmez |
-| `^`, `$` | desenin veya en üst düzey bir seçeneğin başı / sonu |
-| `(?i)` | desenin başında: ASCII büyük/küçük harf duyarsız |
+| `abc`, `\.`, `\\`, `\t`, `\n`, `\xHH` | literals |
+| `.` | any UTF-8 character |
+| `[abc]`, `[a-z]`, `[^0-9]`, `[çğış]` | character classes; ranges must be ASCII |
+| `\d \w \s`, `\D \W \S` | ASCII digit / word / space and their complements |
+| `( )`, `(?: )` | grouping |
+| `a\|b` | alternation |
+| `* + ? {n} {n,} {n,m}` | repetition; a trailing `?` (lazy) is accepted and does not change the result |
+| `^`, `$` | start / end of the pattern or of a top-level alternative |
+| `(?i)` | at the very start: ASCII case-insensitive |
 
-Desteklenmeyenler (açık hata mesajı verilir): geri başvurular, lookaround, `\b`,
-grubun içinde `^`/`$`.
+Not supported (with a clear error message): backreferences, lookaround, `\b`, `^`/`$`
+inside a group.
 
-Motor seçimi otomatiktir. Önce desenin zorunlu literali SIMD ile aranır. Sonra DFA'nın
-x86-64 JIT kodu çalışır; JIT yoksa tablo DFA'sı, DFA çok büyükse (4096 durumdan fazla)
-NFA simülasyonu kullanılır. `vex explain` hangi yolun seçildiğini gösterir.
+The engine is chosen automatically. The literal every match must contain is searched
+with SIMD first. Then the DFA's x86-64 JIT code runs; without a JIT the table DFA is
+used, and if the DFA would be too large (more than 4096 states) an NFA simulation.
+`vex explain` shows which path was chosen.
 
-## İkili şema dosyası
+## Binary schema file
 
 ```
-# yorum
-record 24        # isteğe bağlı: kayıt boyutu (varsayılan: alanların toplamı)
+# comment
+record 24        # optional: record size (default: sum of the fields)
 ts        u64
 sensor    u16
 temp      f32
 humidity  f32
 status    u8
 battery   u8
-skip      4      # dolgu baytları
+skip      4      # padding bytes
 ```
 
-Türler: `u8 i8 u16 i16 u32 i32 u64 i64 f32 f64` (little-endian). Bütün alanlar sayı
-olarak okunur, NaN NULL sayılır. Dosya sonundaki yarım kayıt atlanır ve bozuk kayıt
-olarak sayılır. `SELECT *` şemadaki tüm alanları verir.
+Types: `u8 i8 u16 i16 u32 i32 u64 i64 f32 f64` (little-endian). Every field reads as a
+number; NaN reads as NULL. A partial record at the end of the file is skipped and counted
+as malformed. `SELECT *` returns every field of the schema.
 
-## Çıktı biçimleri
+## Output formats
 
-- `table`: insanlar için. Sayılar en fazla 6 ondalıkla yazılır, çok uzun hücreler
-  kısaltılır, sütunlar UTF-8 genişliğine göre hizalanır.
-- `csv`: RFC 4180 tırnaklama, tam hassasiyet; NULL boş hücre olur.
-- `json` (dizi) ve `jsonl` (satır başına bir nesne): tam hassasiyet; NULL `null` olur.
+- `table`: for people. Numbers are printed with at most 6 decimals, very long cells are
+  shortened, columns are aligned by UTF-8 display width.
+- `csv`: RFC 4180 quoting, full precision; NULL becomes an empty cell.
+- `json` (array) and `jsonl` (one object per line): full precision; NULL becomes `null`.

@@ -1,78 +1,80 @@
-# Yol haritası
+# Roadmap
 
-Her aşama küçük ve test edilmiş commit'lerle ilerledi. Her aşamanın sonunda çalışan bir
-`vex` komutu vardı.
+[Türkçe](tr/ROADMAP.md)
 
-## Aşama 0: İskelet ✅
-- [x] CMake projesi, derleyici uyarıları, sanitizer seçeneği
-- [x] Bağımlılıksız küçük test altyapısı + CTest
+The project grew in small, tested commits. Every stage ended with a working `vex`
+command.
+
+## Stage 0: Skeleton
+- [x] CMake project, compiler warnings, sanitizer option
+- [x] Small dependency-free test harness + CTest
 - [x] GitHub Actions: GCC/Clang, ASan/UBSan, TSan, Windows MSVC, MinGW
 
-## Aşama 1: Sıfır kopya G/Ç ve SIMD satır tarama ✅
-- [x] `MappedFile`: `mmap` + `madvise` ile RAII dosya haritalama
-- [x] Satır sonu sayma çekirdekleri: skaler (SWAR), SSE2, AVX2
-- [x] Çalışma anında CPU özelliği algılama ve çekirdek seçimi
-- [x] `find_newline` + `LineReader` (CRLF desteğiyle)
-- [x] `vex count <dosya>`
-- [x] JSONL log üreteci ve `wc -l` karşılaştırması
+## Stage 1: Zero-copy I/O and SIMD line scanning
+- [x] `MappedFile`: RAII file mapping with `mmap` + `madvise`
+- [x] Newline counting kernels: scalar (SWAR), SSE2, AVX2
+- [x] Run-time CPU feature detection and kernel selection
+- [x] `find_newline` + `LineReader` (CRLF aware)
+- [x] `vex count <file>`
+- [x] JSONL log generator and a comparison with `wc -l`
 
-## Aşama 2: Sorgu dili ✅
-- [x] Lexer: anahtar kelimeler, tanımlayıcılar, sabitler, `=~` `!~`
+## Stage 2: Query language
+- [x] Lexer: keywords, identifiers, literals, `=~` `!~`
 - [x] Parser: `SELECT ... FROM ... WHERE ... GROUP BY ... ORDER BY ... LIMIT`
-- [x] AST ve `^` ile hatalı yeri gösteren mesajlar
+- [x] AST and error messages that point at the problem with `^`
 - [x] `vex explain`
 
-## Aşama 3: Tembel JSONL ayrıştırma ✅
-- [x] AVX2 ile tırnak/kaçış ve yapı karakteri tarama
-- [x] Yalnızca istenen (iç içe olabilen) anahtarları çıkaran, bulunca duran çıkarıcı
-- [x] Clinger hızlı yolu + `from_chars` ile sayı ayrıştırma, JSON dilbilgisi kontrolü
-- [x] Bozuk satırlarda hata yerine atlama + sayaç; rastgele bozma testi
+## Stage 3: Lazy JSONL parsing
+- [x] AVX2 scanning for quotes/escapes and structural characters
+- [x] An extractor that pulls only the wanted (possibly nested) keys and stops once found
+- [x] Number parsing with Clinger's fast path + `from_chars`, JSON grammar check
+- [x] Malformed lines are skipped and counted instead of failing; random corruption test
 
-## Aşama 4: Yürütme motoru v1 ✅
-- [x] Üç değerli mantık, sayısal dönüşüm kuralları
+## Stage 4: Execution engine v1
+- [x] Three-valued logic, numeric conversion rules
 - [x] `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`
-- [x] Açık adresli `GROUP BY` hash tablosu
-- [x] `ORDER BY` (takma ad / sütun numarası / ifade) + `LIMIT`
-- [x] table / csv / json / jsonl çıktı
+- [x] Open-addressing `GROUP BY` hash table
+- [x] `ORDER BY` (alias / column number / expression) + `LIMIT`
+- [x] table / csv / json / jsonl output
 
-## Aşama 5: Regex (referans motor) ✅
-- [x] UTF-8 farkında parser, `(?i)`, çapalar
-- [x] Thompson NFA ve küme simülasyonu
-- [x] Bayt sınıflarıyla DFA, durum sınırı
-- [x] Zorunlu literal ön filtresi + AVX2 alt dizi arama
-- [x] `std::regex` ile rastgele karşılaştırma testi
+## Stage 5: Regex (reference engine)
+- [x] UTF-8 aware parser, `(?i)`, anchors
+- [x] Thompson NFA and set simulation
+- [x] DFA with byte classes, state limit
+- [x] Required-literal prefilter + AVX2 substring search
+- [x] Randomized comparison test against `std::regex`
 
-## Aşama 6: JIT regex ✅
-- [x] Küçük x86-64 assembler (`objdump` ile doğrulanmış kodlamalar)
-- [x] DFA → makine kodu
-- [x] W^X çalıştırılabilir bellek (`mmap`/`mprotect`, `VirtualAlloc`/`VirtualProtect`)
-- [x] NFA'ya karşı rastgele test
+## Stage 6: JIT regex
+- [x] Tiny x86-64 assembler (encodings checked with `objdump`)
+- [x] DFA → machine code
+- [x] W^X executable memory (`mmap`/`mprotect`, `VirtualAlloc`/`VirtualProtect`)
+- [x] Randomized test against the NFA
 
-## Aşama 7: Vektörleştirilmiş yürütme ✅
-- [x] 1024'lük bloklar, bit maskeli üç değerli filtreler
-- [x] Sayısal filtrelerde AVX2 karşılaştırma
-- [x] İki aşamalı tembel çıkarma, sütun sütun aggregate
-- [x] Satır ön filtresi ve match-first tarama
-- [x] Satır motoruna karşı rastgele sorgu testi (mutasyon testiyle sınanmış)
+## Stage 7: Vectorized execution
+- [x] Blocks of 1024 rows, three-valued filters as bitmaps
+- [x] AVX2 comparisons for numeric filters
+- [x] Two-phase lazy extraction, column-wise aggregates
+- [x] Line prefilter and match-first scanning
+- [x] Randomized query test against the row engine (verified by mutation testing)
 
-## Aşama 8: Paralellik ✅
-- [x] Satır/kayıt sınırında parçalama, iş kuyruğu
-- [x] Girdi sırasıyla birleştirme, tam yuvarlanmış toplam
-- [x] İş parçacığı sayısından bağımsızlık testi, ThreadSanitizer
+## Stage 8: Parallelism
+- [x] Chunking on line/record boundaries, work queue
+- [x] Merging in input order, exactly rounded sums
+- [x] Thread-count independence test, ThreadSanitizer
 
-## Aşama 9: İkili telemetri ✅
-- [x] Metin şema biçimi, 10 sayısal tür, dolgu
-- [x] Aynı motorlarla ikili kaynak sorgulama
-- [x] İkili telemetri üreteci
+## Stage 9: Binary telemetry
+- [x] Text schema format, 10 numeric types, padding
+- [x] Querying binary sources with the same engines
+- [x] Binary telemetry generator
 
-## Aşama 10: Platform ve ölçüm ✅
-- [x] Windows yerel desteği (dosya haritalama, JIT belleği, UTF-8 komut satırı)
-- [x] MinGW araç zinciri ve Windows CI
-- [x] ripgrep / jq / DuckDB ile karşılaştırmalı ölçüm (`docs/BENCHMARKS.md`)
+## Stage 10: Platforms and measurements
+- [x] Native Windows support (file mapping, JIT memory, UTF-8 command line)
+- [x] MinGW toolchain and Windows CI
+- [x] Comparison with ripgrep / jq / DuckDB (`docs/BENCHMARKS.md`)
 
-## Sonrası için fikirler
-- stdin / boru desteği (bloklar halinde okuma)
-- CSV girdi biçimi
-- `COUNT(DISTINCT x)`, `lower()`, `substr()` gibi skaler fonksiyonlar
-- Çok literalli ön filtre için Teddy benzeri SIMD çoklu arama
-- AArch64 (NEON) çekirdekleri ve JIT
+## Ideas for later
+- stdin / pipe support (reading in blocks)
+- CSV input format
+- Scalar functions such as `COUNT(DISTINCT x)`, `lower()`, `substr()`
+- Teddy-like SIMD multi-literal search for prefilters with several literals
+- AArch64 (NEON) kernels and JIT

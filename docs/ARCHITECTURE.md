@@ -1,125 +1,128 @@
-# Mimari
+# Architecture
+
+[Türkçe](tr/ARCHITECTURE.md)
 
 ```
-sorgu metni ──► query::tokenize ──► query::parse ──► AST
+query text ──► query::tokenize ──► query::parse ──► AST
                                                     │
-                                     exec::make_plan (anlamsal kontrol, alan slotları,
-                                     regex derleme, ORDER BY çözümleme)
+                                     exec::make_plan (semantic checks, field slots,
+                                     regex compilation, ORDER BY resolution)
                                                     │
-dosya ──► io::MappedFile (mmap) ──► exec::execute ──┤
-                                     │  parçalara böl (split_lines / split_records)
-                                     │  her parça bir iş parçacığında:
-                                     │    scan_vector (varsayılan) veya scan_rows (referans)
-                                     │  kısmi sonuçları girdi sırasıyla birleştir
+file ──► io::MappedFile (mmap) ───► exec::execute ──┤
+                                     │  split into chunks (split_lines / split_records)
+                                     │  each chunk on a worker thread:
+                                     │    scan_vector (default) or scan_rows (reference)
+                                     │  merge partial results in input order
                                      ▼
-                              exec::finalize (aggregate çıktıları, sıralama, LIMIT)
+                              exec::finalize (aggregate outputs, sorting, LIMIT)
                                      ▼
                               exec::render (table / csv / json / jsonl)
 ```
 
-## Modüller
+## Modules
 
-| modül | sorumluluk |
+| module | responsibility |
 |---|---|
-| `io` | Dosyayı salt okunur olarak haritalamak: Linux'ta `mmap` + `madvise`, Windows'ta `CreateFileMapping` |
-| `simd` | Satır sonu sayma/bulma ve alt dizi arama çekirdekleri: skaler (SWAR), SSE2, AVX2; çalışma anında seçim |
-| `scan` | Kopyasız satır gezgini (CRLF desteğiyle) |
-| `json` | Tembel alan çıkarıcı, kaçış çözme, hızlı sayı ayrıştırma |
-| `query` | Lexer, recursive-descent parser, AST, konum bilgili hatalar |
-| `regex` | Parser, Thompson NFA, alt küme yapısıyla DFA, zorunlu literal, JIT |
-| `jit` | Küçük x86-64 assembler ve W^X çalıştırılabilir bellek |
-| `exec` | Değer modeli, planlayıcı, satır ve vektör motorları, GROUP BY tablosu, aggregate'ler, ikili şema, çıktı |
+| `io` | Read-only file mapping: `mmap` + `madvise` on Linux, `CreateFileMapping` on Windows |
+| `simd` | Newline counting/finding and substring search kernels: scalar (SWAR), SSE2, AVX2; chosen at run time |
+| `scan` | Zero-copy line reader (CRLF aware) |
+| `json` | Lazy field extractor, escape decoding, fast number parsing |
+| `query` | Lexer, recursive-descent parser, AST, errors with positions |
+| `regex` | Parser, Thompson NFA, DFA by subset construction, required literal, JIT |
+| `jit` | Tiny x86-64 assembler and W^X executable memory |
+| `exec` | Value model, planner, row and vector engines, GROUP BY table, aggregates, binary schema, output |
 
-## SIMD çekirdekleri ve dispatch
+## SIMD kernels and dispatch
 
-AVX2 kodu yalnızca `*_avx2.cpp` dosyalarında, `-mavx2` (MSVC'de `/arch:AVX2`) ile
-derlenir. Diğer her şey temel x86-64 (SSE2) için derlenir. `simd::detect_isa()` CPUID ile
-AVX2'yi ve işletim sisteminin YMM durumunu kaydettiğini (XGETBV) kontrol eder.
+AVX2 code lives only in the `*_avx2.cpp` files, compiled with `-mavx2` (`/arch:AVX2` on
+MSVC). Everything else is compiled for baseline x86-64 (SSE2). `simd::detect_isa()` uses
+CPUID to check for AVX2 and that the operating system saves the YMM state (XGETBV).
 
-AVX2 dosyalarında `std::` şablonları ve paylaşılan inline fonksiyonlar kullanılmaz.
-Bunun nedeni, bu tür fonksiyonların AVX2 ile derlenmiş bir kopyasının linker tarafından
-seçilip eski bir işlemcide çalıştırılabilmesidir. Bit işlemleri bu yüzden
-`util/platform.hpp`'deki `static inline` yardımcılarla yapılır.
+The AVX2 files use no `std::` templates and no shared inline functions, because the
+linker could pick the AVX2-compiled copy of such a function and run it on an older CPU.
+Bit operations therefore go through the `static inline` helpers in `util/platform.hpp`.
 
-- **Satır sonu sayma:** `cmpeq` sonucu (eşleşmede -1) bir bayt akümülatörden çıkarılır.
-  255 turda bir `sad_epu8` ile toplanır, tur başına 64 bayt işlenir.
-- **Alt dizi arama:** İğnenin ilk ve son baytı 32 aday konumda aynı anda karşılaştırılır.
-  Yalnızca iki karşılaştırmanın da tuttuğu adaylar `memcmp` ile doğrulanır.
-- **JSON tarama:** `{`/`[` ve `}`/`]` çiftleri yalnızca 5. bitte farklıdır. Bu bit
-  temizlenince her çift tek karşılaştırmaya düşer.
+- **Newline counting:** the `cmpeq` result (-1 on a match) is subtracted from a byte
+  accumulator and folded with `sad_epu8` every 255 rounds; 64 bytes per round.
+- **Substring search:** the needle's first and last bytes are compared at 32 candidate
+  positions at once; only candidates where both match are verified with `memcmp`.
+- **JSON scanning:** the pairs `{`/`[` and `}`/`]` differ only in bit 5; clearing that bit
+  turns each pair into a single comparison.
 
-## Tembel JSON çıkarıcı
+## Lazy JSON extractor
 
-İstenen alan yolları bir ağaçta (trie) tutulur. Ayrıştırıcı yalnızca nesne anahtarlarını
-okur. İstenmeyen bir anahtarın değeri, tırnak/kaçış ve yapı karakterleri için AVX2
-taramasıyla atlanır; doğrulanmaz. İstenen tüm alanlar bulununca satırın geri kalanı hiç
-okunmaz. Ayrıştırma sırasında karşılaşılan bozukluk satırı "malformed" yapar.
+The wanted field paths are kept in a trie. The parser only reads object keys. The value
+of an unwanted key is skipped with AVX2 scans for quotes, escapes and structural
+characters, without validating it. Once every wanted field was found, the rest of the
+line is never read. Damage met while parsing marks the line as malformed.
 
-Sayılar Clinger'ın hızlı yoluyla çevrilir: en fazla 19 basamak, 2^53'e sığan bir tamsayı
-ve 22'yi aşmayan bir onluk üs varsa tek bir bölme kesin sonucu verir. Diğer durumlar,
-JSON sayı dilbilgisi kontrol edildikten sonra `std::from_chars`'a gider. `nan`, `inf` ve
-`1e999` sayı kabul edilmez.
+Numbers use Clinger's fast path: with at most 19 digits, an integer mantissa that fits
+in 2^53 and a power of ten of at most 22, a single division gives the exact result.
+Everything else goes to `std::from_chars` after the JSON number grammar was checked;
+`nan`, `inf` and `1e999` are not accepted as numbers.
 
-## Satır ön filtresi (match-first tarama)
+## Line prefilter (match-first scanning)
 
-`exec/line_filter.cpp`, WHERE'in en üst düzey AND koşullarından satırda bulunması zorunlu
-literaller çıkarır:
+`exec/line_filter.cpp` collects literals that a line must contain from the top-level AND
+conjuncts of WHERE:
 
-- `alan = 'metin'`: metin bir sayı değilse.
-- `alan =~ desen`, `LIKE`, `CONTAINS`: desenin zorunlu literali sayıya benzemiyorsa.
-- `_line` / `line` üzerindeki aynı koşullar.
+- `field = 'text'`, when the text is not a number,
+- `field =~ pattern`, `LIKE`, `CONTAINS`, when the pattern's required literal does not
+  look like a number,
+- the same conditions on `_line` / `line`.
 
-**Neden güvenli?** Bir JSON metin değeri, satırda kaçış kullanılmadıkça aynen geçer.
-Her kaçış da ters bölü ile başlar. Bu yüzden alan değerine dayanan bir literal, yalnızca
-hiç ters bölü içermeyen satırları eleyebilir.
+**Why is this safe?** A JSON string value appears verbatim in its line unless the line
+uses escapes, and every escape starts with a backslash. So a literal derived from a field
+value may only reject lines that contain no backslash at all.
 
-Sayıya benzeyen literaller atlanır, çünkü `500` satırda `5e2` olarak yazılmış olabilir.
-Mantıksal değerler, nesneler ve diziler satırda zaten aynen geçtiği için sorun çıkarmaz.
+Number-like literals are skipped because `500` may be written as `5e2` in the line.
+Booleans, objects and arrays appear verbatim in the line anyway.
 
-Vektör motoru bu literali satır satır değil, parçanın tamamında arar. Yalnızca isabetin
-(veya bir ters bölünün) olduğu satırı keser ve aradaki satırları hiç bölmez. Satır sayısı
-istenirse aradaki bölgeler SIMD ile sayılır.
+The vector engine searches this literal across the whole chunk instead of line by line.
+It cuts out only the lines around a hit (or around a backslash) and never splits the
+lines in between. When a line count is requested, the regions in between are counted
+with SIMD.
 
 ## Regex → DFA → x86-64
 
-1. **Parser:** Sınıfları "ASCII bayt kümesi + çok baytlı kısım" olarak tutar. Çok baytlı
-   kısım şunlardan biridir: hiçbiri, tümü, şu diziler, şunlar hariç tümü. Böylece `.` ve
-   `[^ç]` UTF-8 karakter düzeyinde doğru çalışır.
-2. **Thompson NFA:** Bayt, ayrım ve iki tür kabul durumu içerir: "hemen" ve "girdi
-   sonunda" (`$`). Çapasız seçenekler, her baytta kendine dönen bir "herhangi bayt"
-   döngüsünden başlar. Böylece arama anlamı otomata gömülür.
-3. **DFA:** Alt küme yapısıyla kurulur. Tüm NFA bayt kümelerinde aynı davranan baytlar
-   tek sınıfa toplanır (genellikle 256 yerine 5–20 sınıf). Kabul edilen ve ölü durumlar
-   yutucudur. DFA 4096 durumu aşarsa kurulmaz ve NFA kullanılır.
-4. **JIT:** Her DFA durumu bir kod bloğudur: bitti mi kontrolü, bayt okuma, ilerleme ve
-   bayt aralıkları üzerinde ikili arama ile bir sonraki bloğa atlama. Kabul `return 1`,
-   ölü durum `return 0` olur. Yalnızca `r8`, `r9` ve `eax` kullanılır; bunlar SysV ve
-   Win64'te çağıranın kaydettiği yazmaçlardır. Bu sayede fonksiyon yığına dokunmayan bir
-   yaprak fonksiyondur ve iki çağrı kuralına da yalnızca ilk iki `mov` ile uyarlanır.
-   Bellek önce RW olarak ayrılır, kod kopyalanır, sonra RX yapılır.
+1. **Parser:** a class is "a set of ASCII bytes plus a multi-byte part", where the
+   multi-byte part is one of none, all, these sequences, or all except these. This makes
+   `.` and `[^ç]` correct at the UTF-8 character level.
+2. **Thompson NFA:** byte, split and two kinds of accepting states, "now" and "at end of
+   input" (`$`). Unanchored alternatives start from an "any byte" loop that returns to
+   itself on every byte, so search semantics are built into the automaton.
+3. **DFA:** built by subset construction. Bytes that behave the same in every NFA byte
+   set share one class (usually 5-20 classes instead of 256). Accepting and dead states
+   are absorbing. If the DFA would exceed 4096 states it is not built and the NFA is used.
+4. **JIT:** every DFA state is one block of code: an end-of-input check, a byte load, an
+   increment and a binary search over byte ranges that jumps to the next block. Accepting
+   becomes `return 1` and a dead state `return 0`. Only `r8`, `r9` and `eax` are used;
+   they are caller-saved in both SysV and Win64, so the function is a leaf that never
+   touches the stack and adapts to either calling convention with its first two `mov`s.
+   Memory is allocated RW, the code is copied in, and then it is made RX.
 
-## Motorlar
+## Engines
 
-- **Satır motoru (`row_engine.cpp`):** Kayıt kayıt çalışan, okunması kolay referans
-  motordur.
-- **Vektör motoru (`vector_engine.cpp`):** 1024'lük bloklar halinde çalışır. WHERE,
-  "true" ve "false" bit maskeleri üretir; NULL, ikisinin de dışında kalandır. Kurallar:
-  - `AND`: sağ taraf yalnızca solun FALSE olmadığı satırlarda hesaplanır.
-  - `OR`: sağ taraf yalnızca solun TRUE olmadığı satırlarda hesaplanır.
-  - `NOT`: iki maskeyi yer değiştirir.
-  - `alan op sayı`: blok sütununda AVX2 `cmp_pd` ile hesaplanır.
+- **Row engine (`row_engine.cpp`):** the reference engine, one record at a time and easy
+  to read.
+- **Vector engine (`vector_engine.cpp`):** works on blocks of 1024 records. WHERE yields
+  a "true" and a "false" bitmap; NULL is whatever is in neither. Rules:
+  - `AND`: the right side is evaluated only where the left side is not FALSE.
+  - `OR`: the right side is evaluated only where the left side is not TRUE.
+  - `NOT`: swaps the two bitmaps.
+  - `field op number`: an AVX2 `cmp_pd` over the block's column.
 
-  Filtreyi geçen satırlar için kalan alanlar okunur. Aggregate'ler sütun sütun
-  güncellenir; her aggregate durumu değerlerini yine girdi sırasıyla görür.
+  The remaining fields are read only for rows that passed the filter. Aggregates are
+  updated column by column; every aggregate state still sees its values in input order.
 
-## Belirlenimcilik
+## Determinism
 
-Sonucun motordan ve iş parçacığı sayısından bağımsız olması bir tasarım kuralıdır:
+Results must not depend on the engine or the thread count. This is a design rule:
 
-- Kısmi sonuçlar girdi sırasıyla birleştirilir. Grupların ilk görülme sırası ve LIMIT
-  satırları bu yüzden korunur.
-- SUM/AVG, Shewchuk'un tam toplamıyla (`ExactSum`, Python `math.fsum` ile bit düzeyinde
-  aynı) hesaplanır. Toplama sırası sonucu değiştirmez.
-- Sıralama kararlıdır.
+- Partial results are merged in input order, so the order in which groups were first
+  seen and the rows kept by LIMIT are preserved.
+- SUM/AVG use Shewchuk's exact summation (`ExactSum`, bit-identical to Python's
+  `math.fsum`), so the order of additions does not change the result.
+- Sorting is stable.
 
-Testler bu kuralı her derlemede rastgele sorgularla denetler.
+The tests check this rule with random queries on every build.

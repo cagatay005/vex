@@ -1,86 +1,86 @@
-# Ölçümler
+# Benchmarks
 
-Ortam: 2 çekirdekli Linux VM (Intel Xeon @ 2.10 GHz, AVX2), GCC 13, `-O3` Release derleme,
-sıcak sayfa önbelleği. Veri: `tools/gen_logs.py` ile üretilmiş sentetik uygulama logları.
-Her ölçüm, işlem başlatma süresi dahil duvar saati süresidir. Aksi belirtilmedikçe 3
-denemenin en iyisidir. Bütün araçların cevapları birbiriyle karşılaştırıldı ve aynı
-çıktı.
+[Türkçe](tr/BENCHMARKS.md)
 
-Yeniden üretmek için:
+Setup: 2-core Linux VM (Intel Xeon @ 2.10 GHz, AVX2), GCC 13, `-O3` Release build, warm
+page cache. Data: synthetic application logs from `tools/gen_logs.py`. Every number is
+wall-clock time including process start-up, best of 3 runs unless noted otherwise. The
+answers of all tools were compared with each other and were identical.
+
+To reproduce:
 
 ```sh
 python3 tools/gen_logs.py --size 1G --out data/app_1g.jsonl
 python3 bench/compare.py data/app_1g.jsonl --runs 3
 ```
 
-## Windows 11 masaüstü (16 iş parçacığı)
+## Windows 11 desktop (16 threads)
 
-Gerçek bir Windows 11 makinesinde, Windows PowerShell 5.1 içinde, MinGW ile derlenmiş
-`vex.exe` ile ölçüldü (README'deki ekran görüntüleri bu çalıştırmadan):
+Measured on a real Windows 11 machine, in Windows PowerShell 5.1, with the MinGW-built
+`vex.exe` (the README screenshots come from this run):
 
-| sorgu (1 GiB JSONL, 7,56 milyon satır) | süre | hız |
+| query (1 GiB JSONL, 7.56 M lines) | time | throughput |
 |---|---:|---:|
-| `level = 'ERROR' AND msg =~ 'ERR_5[0-9]{2}'` + servis bazında COUNT/AVG | **164 ms** | 6,11 GiB/s |
+| `level = 'ERROR' AND msg =~ 'ERR_5[0-9]{2}'` + per-service COUNT/AVG | **164 ms** | 6.11 GiB/s |
 
-## 1 GiB JSONL (7,56 milyon satır)
+## 1 GiB JSONL (7.56 M lines)
 
-| soru | vex | ripgrep 14.1 | DuckDB 2.0 `read_json_auto` |
+| question | vex | ripgrep 14.1 | DuckDB 2.0 `read_json_auto` |
 |---|---:|---:|---:|
-| `level = 'ERROR'` olan satır sayısı | **0,184 s** | 0,254 s | 1,162 s |
-| `msg =~ 'ERR_(5[0-9]+\|1337) time'` sayısı | 0,247 s | **0,205 s** | 1,365 s |
-| `status >= 500` için servis bazında COUNT + AVG | **0,578 s** | — | 1,424 s |
+| number of lines with `level = 'ERROR'` | **0.184 s** | 0.254 s | 1.162 s |
+| number of `msg =~ 'ERR_(5[0-9]+\|1337) time'` matches | 0.247 s | **0.205 s** | 1.365 s |
+| per-service COUNT + AVG for `status >= 500` | **0.578 s** | — | 1.424 s |
 
-## 256 MiB JSONL (1,89 milyon satır), jq dahil
+## 256 MiB JSONL (1.89 M lines), with jq
 
-jq tek deneme ile ölçüldü.
+jq was measured with a single run.
 
-| soru | vex | ripgrep | jq 1.7 | DuckDB |
+| question | vex | ripgrep | jq 1.7 | DuckDB |
 |---|---:|---:|---:|---:|
-| `level = 'ERROR'` sayısı | **0,052 s** | 0,062 s | 4,595 s | 0,356 s |
-| `msg =~ ...` sayısı | 0,070 s | **0,055 s** | 9,977 s | 0,406 s |
-| servis bazında COUNT + AVG | **0,166 s** | — | — | 0,398 s |
+| `level = 'ERROR'` count | **0.052 s** | 0.062 s | 4.595 s | 0.356 s |
+| `msg =~ ...` count | 0.070 s | **0.055 s** | 9.977 s | 0.406 s |
+| per-service COUNT + AVG | **0.166 s** | — | — | 0.398 s |
 
-## Motorlar ve bileşenler
+## Engines and components
 
-`bench/query_bench.cpp` ölçümleri, dosya önceden belleğe alınmış ve süreç içinde
-(5 denemenin en iyisi; VM'de ölçümler ±%15 oynayabilir):
+`bench/query_bench.cpp`, in process with the file already in memory (best of 5; on the
+VM numbers can vary by about ±15%):
 
-| sorgu (256 MiB, 1 iş parçacığı) | satır motoru | vektör motoru |
+| query (256 MiB, 1 thread) | row engine | vector engine |
 |---|---:|---:|
 | `WHERE level = 'ERROR' AND msg =~ 'ERR_5'` + GROUP BY | 526 ms | **171 ms** |
 | `WHERE msg CONTAINS 'timeout'` | 405 ms | **170 ms** |
-| `WHERE latency_ms > 4900` (literal yok, ayrıştırma sınırlı) | 244 ms | 242 ms |
+| `WHERE latency_ms > 4900` (no literal, bound by parsing) | 244 ms | 242 ms |
 
-| sorgu (1 GiB, vektör motoru) | 1 iş parçacığı | 2 iş parçacığı |
+| query (1 GiB, vector engine) | 1 thread | 2 threads |
 |---|---:|---:|
-| `level = 'ERROR'` + GROUP BY servis | 520 ms | 258 ms |
+| `level = 'ERROR'` + GROUP BY service | 520 ms | 258 ms |
 
-`bench/regex_bench.cpp`, 64 MB logun her satırında `ERR_(5[0-9]+|1337) time(out)?`
-deseni:
+`bench/regex_bench.cpp`, the pattern `ERR_(5[0-9]+|1337) time(out)?` on every line of a
+64 MB log:
 
-| motor | GiB/s |
+| engine | GiB/s |
 |---|---:|
-| ön filtre + JIT (varsayılan) | 3,15 |
-| JIT (ön filtresiz) | 1,03 |
-| tablo DFA | 0,37 |
-| Thompson NFA | 0,06 |
+| prefilter + JIT (default) | 3.15 |
+| JIT (no prefilter) | 1.03 |
+| table DFA | 0.37 |
+| Thompson NFA | 0.06 |
 
-`bench/bench_count.sh`, satır sayımı:
+`bench/bench_count.sh`, line counting:
 
-| araç | GiB/s |
+| tool | GiB/s |
 |---|---:|
-| `wc -l` | 6,45 |
-| vex skaler (SWAR, `popcnt`'siz taban) | 1,61 |
-| vex SSE2 | 7,94 |
-| vex AVX2 | 9,90 |
+| `wc -l` | 6.45 |
+| vex scalar (SWAR, baseline without `popcnt`) | 1.61 |
+| vex SSE2 | 7.94 |
+| vex AVX2 | 9.90 |
 
-## Notlar
+## Notes
 
-- ripgrep yalnızca metin arar. vex ise alan anlamını uygular: `level` anahtarının değeri,
-  JSON kaçışları, NULL kuralları. Hız farkının küçük kalmasının nedeni match-first
-  taramadır (bkz. `ARCHITECTURE.md`).
-- Sayısal filtreli GROUP BY sorgusunda zorunlu bir literal yoktur. Bu yüzden her satır
-  tembel olarak ayrıştırılır; süre JSON çıkarıcının hızıyla sınırlıdır.
-- DuckDB her sorguda JSON'u baştan okur, yani vex ile aynı "zero-ingestion" koşulundadır.
-  Veri DuckDB'nin kendi formatına yüklendikten sonra yapılan sorgular bu ölçümün
-  kapsamında değildir.
+- ripgrep only searches text. vex applies field semantics: the value of the `level` key,
+  JSON escapes, NULL rules. The gap stays small thanks to match-first scanning (see
+  `ARCHITECTURE.md`).
+- The GROUP BY query with a numeric filter has no required literal, so every line is
+  parsed lazily and the time is bound by the JSON extractor.
+- DuckDB reads the JSON again on every query, the same zero-ingestion setting as vex.
+  Queries after loading the data into DuckDB's own format are outside this comparison.

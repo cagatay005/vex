@@ -1,5 +1,7 @@
+<p align="center"><b>English</b> | <a href="README.tr.md">Türkçe</a></p>
+
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="vex: logları yükleme, doğrudan sorgula" width="100%">
+  <img src="docs/assets/banner.svg" alt="vex: don't load your logs, query them" width="100%">
 </p>
 
 <p align="center">
@@ -8,82 +10,83 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0b1020" alt="Windows | Linux">
   <img src="https://img.shields.io/badge/SIMD-AVX2-338ced" alt="AVX2">
   <img src="https://img.shields.io/badge/regex-JIT%20%E2%86%92%20x86--64-e76624" alt="JIT regex">
-  <img src="https://img.shields.io/badge/ba%C4%9F%C4%B1ml%C4%B1l%C4%B1k-yok-00a888" alt="Bağımlılık yok">
+  <img src="https://img.shields.io/badge/dependencies-none-00a888" alt="No dependencies">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
-**vex**, gigabaytlarca ham log, JSONL veya ikili telemetri dosyasını hiçbir veritabanına
-yüklemeden doğrudan diskten **SQL** ile sorgulayan bir C++20 komut satırı aracıdır.
-ripgrep hızında tarar, DuckDB gibi özetler.
+**vex** is a C++20 command-line tool that queries gigabytes of raw logs, JSONL or binary
+telemetry with **SQL**, straight from disk, without loading anything into a database.
+It scans at ripgrep speed and summarizes like DuckDB.
 
 <p align="center">
-  <img src="docs/assets/windows-query.png" alt="Windows PowerShell'de 1 GiB JSONL üzerinde GROUP BY sorgusu: 164 ms, 6.11 GiB/s" width="100%">
-  <br><sub>Windows 11, PowerShell: 1 GiB, 7,56 milyon satırlık JSONL'de hata veren satırlar servis bazında sayılıyor.
-  <b>164 ms</b>, kurulum yok, indeks yok.</sub>
+  <img src="docs/assets/windows-query.png" alt="A GROUP BY query over 1 GiB of JSONL in Windows PowerShell: 164 ms, 6.11 GiB/s" width="100%">
+  <br><sub>Windows 11, PowerShell: failing lines in 1 GiB of JSONL (7.56 million lines) counted per service.
+  <b>164 ms</b>, no setup, no index.</sub>
 </p>
 
-## Neden vex?
+## Why vex?
 
-| özellik | ne yapar |
+| feature | what it does |
 |---|---|
-| 🗂️ **Sıfır kurulum** | Dosya `mmap` ile belleğe haritalanır. İçe aktarma, şema tanımı ve indeks gerekmez; `vex.exe` tek dosya. |
-| 🔎 **Önce metin, sonra JSON** | `level = 'ERROR'` koşulundaki `ERROR` tüm dosyada AVX2 ile aranır; isabetsiz satırlar hiç ayrıştırılmaz. |
-| 🦥 **Tembel ayrıştırma** | Satırın yalnızca sorgunun istediği alanları okunur, son alan bulununca ayrıştırma durur. |
-| ⚙️ **JIT regex** | `msg =~ 'ERR_5[0-9]{2}'` deseni NFA → DFA → **x86-64 makine kodu** olarak derlenip çalıştırılır. |
-| 🧮 **Vektörleştirilmiş SQL** | `WHERE`, `GROUP BY`, `COUNT/SUM/AVG/MIN/MAX`, `ORDER BY`, `LIMIT`; 1024'lük bloklar, bit maskeli üç değerli mantık. |
-| 🧵 **Tüm çekirdekler** | Dosya satır sınırlarında parçalanır. Sonuç iş parçacığı sayısından bit düzeyinde bağımsızdır. |
-| 🧪 **Hatasızlık öncelikli** | Her hızlı yol, basit bir referans motorla rastgele sorgularla karşılaştırılır. |
+| **Zero setup** | The file is memory-mapped with `mmap`. No import, no schema, no index; `vex.exe` is a single file. |
+| **Text first, JSON second** | The `ERROR` in `level = 'ERROR'` is searched across the whole file with AVX2; lines without a hit are never parsed. |
+| **Lazy parsing** | Only the fields the query needs are read, and parsing stops once the last one is found. |
+| **JIT regex** | `msg =~ 'ERR_5[0-9]{2}'` is compiled NFA → DFA → **x86-64 machine code** and run directly. |
+| **Vectorized SQL** | `WHERE`, `GROUP BY`, `COUNT/SUM/AVG/MIN/MAX`, `ORDER BY`, `LIMIT`; blocks of 1024 rows, three-valued logic on bitmaps. |
+| **All cores** | The file is split on line boundaries. Results are bit-for-bit independent of the thread count. |
+| **Correctness first** | Every fast path is checked against a simple reference engine with randomized queries. |
 
-## Bir sorgunun yolculuğu
-
-<p align="center">
-  <img src="docs/assets/pipeline.svg" alt="7.564.147 satırdan 1.058.959 aday, 633.808 ayrıştırılan satır, 256.087 eşleşme ve 5 sonuç satırı" width="100%">
-</p>
-
-Yukarıdaki sorguda satırların **%92'si JSON ayrıştırıcısına hiç girmiyor**. Bu kısayol
-güvenli: JSON'da bir metin değeri ancak kaçış karakteriyle (`\u0045RROR` gibi) farklı
-yazılabilir ve her kaçış ters bölüyle başlar. Bu yüzden ters bölü içeren satırlar her
-zaman tam olarak değerlendirilir. Ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-`vex explain` planı, okunan alanları, ön filtreleri ve regex'in hangi motorla
-çalışacağını gösterir:
+## The journey of a query
 
 <p align="center">
-  <img src="docs/assets/windows-explain.png" alt="vex explain çıktısı: JIT ile derlenmiş 486 baytlık x86-64 kodu, 8 durumlu DFA ve ön filtreler" width="100%">
+  <img src="docs/assets/pipeline.svg" alt="From 7,564,147 lines to 1,058,959 candidates, 633,808 parsed lines, 256,087 matches and 5 result rows" width="100%">
 </p>
 
-Bu desen için JIT'in ürettiği gerçek makine kodunun başı. Her DFA durumu bir kod
-bloğudur:
+For the query above, **92% of the lines never reach the JSON parser**. The shortcut is
+safe: a JSON string can only be written differently through an escape (such as
+`\u0045RROR`), and every escape starts with a backslash, so lines that contain a
+backslash are always evaluated in full. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+`vex explain` shows the plan, the fields that will be read, the prefilters and which
+engine runs each regex:
+
+<p align="center">
+  <img src="docs/assets/windows-explain.png" alt="vex explain output: 486 bytes of JIT-compiled x86-64 code, an 8-state DFA and the prefilters" width="100%">
+</p>
+
+The start of the real machine code the JIT emits for this pattern. Every DFA state is
+one block of code:
 
 ```asm
-; durum 0: henüz eşleşen bir şey yok
- b:  cmp    r8, r9                ; metin bitti mi?
- e:  jae    0x1e0                 ;   evet → eşleşme yok (return 0)
-14:  movzx  eax, BYTE PTR [r8]    ; sıradaki baytı oku
+; state 0: nothing matched yet
+ b:  cmp    r8, r9                ; end of text?
+ e:  jae    0x1e0                 ;   yes → no match (return 0)
+14:  movzx  eax, BYTE PTR [r8]    ; load the next byte
 18:  inc    r8
-1b:  cmp    eax, 0x45             ; 'E'den küçük mü?
-20:  jb     0xb                   ;   evet → durum 0'da kal
-26:  cmp    eax, 0x46             ; 'E' mi?
-2b:  jb     0x36                  ;   evet → durum 1 ("E" görüldü)
-31:  jmp    0xb                   ; değilse durum 0
+1b:  cmp    eax, 0x45             ; below 'E'?
+20:  jb     0xb                   ;   yes → stay in state 0
+26:  cmp    eax, 0x46             ; is it 'E'?
+2b:  jb     0x36                  ;   yes → state 1 ("E" seen)
+31:  jmp    0xb                   ; otherwise state 0
 ```
 
-## Performans
+## Performance
 
 <p align="center">
-  <img src="docs/assets/benchmark.svg" alt="1 GiB JSONL: vex, ripgrep ve DuckDB süreleri" width="100%">
+  <img src="docs/assets/benchmark.svg" alt="1 GiB of JSONL: vex, ripgrep and DuckDB times" width="100%">
 </p>
 
-Grafik 2 çekirdekli bir Linux VM'de ölçüldü. 16 iş parçacıklı bir Windows 11 masaüstünde
-aynı 1 GiB GROUP BY sorgusu **164 ms (6,11 GiB/s)** sürüyor (yukarıdaki ekran görüntüsü).
-Bütün araçların cevapları birbiriyle karşılaştırıldı ve aynı çıktı; jq ölçümleri ve
-ayrıntılar: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+The chart was measured on a 2-core Linux VM. On a 16-thread Windows 11 desktop the same
+1 GiB GROUP BY query takes **164 ms (6.11 GiB/s)** (the screenshot above). The answers of
+all tools were compared with each other and were identical; jq numbers and details:
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
-## Kurulum
+## Building
 
-Gereksinimler: x86-64 işlemci, CMake 3.20+, C++20 derleyici (MSVC 2022, GCC 11+ veya
-Clang 14+). AVX2 yoksa SSE2 ve skaler yollar otomatik kullanılır.
+Requirements: an x86-64 CPU, CMake 3.20+, a C++20 compiler (MSVC 2022, GCC 11+ or
+Clang 14+). Without AVX2, the SSE2 and scalar paths are used automatically.
 
-**Windows (Visual Studio 2022, "x64 Native Tools" komut istemi veya PowerShell)**
+**Windows (Visual Studio 2022, "x64 Native Tools" prompt or PowerShell)**
 
 ```powershell
 cmake -S . -B build
@@ -92,8 +95,8 @@ ctest --test-dir build -C Release --output-on-failure
 .\build\src\Release\vex.exe --version
 ```
 
-Hazır, bağımlılıksız `vex.exe` ve `vex_tests.exe`, her push'ta GitHub Actions'taki
-`windows-mingw-cross` işinin çıktısı (artifact) olarak indirilebilir.
+A ready-made, dependency-free `vex.exe` and `vex_tests.exe` can be downloaded as the
+artifact of the `windows-mingw-cross` job in GitHub Actions on every push.
 
 **Linux / WSL**
 
@@ -101,126 +104,130 @@ Hazır, bağımlılıksız `vex.exe` ve `vex_tests.exe`, her push'ta GitHub Acti
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
-sudo cmake --install build   # isteğe bağlı: /usr/local/bin/vex
+sudo cmake --install build   # optional: /usr/local/bin/vex
 ```
 
-**Linux'tan Windows için çapraz derleme (MinGW-w64)**
+**Cross-compiling for Windows from Linux (MinGW-w64)**
 
 ```sh
 cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release
 cmake --build build-win -j      # build-win/src/vex.exe
 ```
 
-## Kullanım
+## Usage
 
 ```powershell
-vex [seçenekler] "<sorgu>"
-vex explain "<sorgu>"          # plan, alanlar, JIT/DFA ve ön filtreler
-vex count <dosya>...           # SIMD satır sayımı
-vex cpu                        # algılanan SIMD seviyesi
+vex [options] "<query>"
+vex explain "<query>"          # plan, fields, JIT/DFA and prefilters
+vex count <file>...            # SIMD line count
+vex cpu                        # detected SIMD level
 ```
 
-| seçenek | anlamı |
+| option | meaning |
 |---|---|
-| `-o, --output=table\|csv\|json\|jsonl` | çıktı biçimi (varsayılan `table`) |
-| `--format=jsonl\|lines` | girdi biçimini zorla |
-| `--engine=row\|vector` | yürütme motoru (varsayılan `vector`; `row` referans motordur) |
-| `-j, --threads=N` | iş parçacığı sayısı (0 = tüm çekirdekler) |
-| `--isa=scalar\|sse2\|avx2` | SIMD seviyesini zorla |
-| `--stats` | taranan bayt, satır, eşleşme ve hız bilgisini stderr'e yaz |
+| `-o, --output=table\|csv\|json\|jsonl` | output format (default `table`) |
+| `--format=jsonl\|lines` | force the input format |
+| `--engine=row\|vector` | execution engine (default `vector`; `row` is the reference engine) |
+| `-j, --threads=N` | number of threads (0 = all cores) |
+| `--isa=scalar\|sse2\|avx2` | force a SIMD level |
+| `--stats` | print bytes scanned, lines, matches and throughput to stderr |
 
-Ortam değişkenleri: `VEX_ISA=sse2` SIMD seviyesini seçer, `VEX_JIT=0` JIT'i kapatır
-(DFA yorumlayıcısı kullanılır).
+Environment variables: `VEX_ISA=sse2` selects the SIMD level, `VEX_JIT=0` turns the JIT
+off (the DFA interpreter is used instead).
 
-### grep gibi kullanım ve hata mesajları
+### grep-style use and error messages
 
-`-o jsonl` eşleşen kayıtları akış halinde verir. Sözdizimi ve anlam hataları `^` ile
-tam yerini gösterir:
-
-<p align="center">
-  <img src="docs/assets/windows-grep-errors.png" alt="jsonl çıktısı ve konum gösteren hata mesajları" width="100%">
-</p>
-
-### İkili telemetri
-
-Sabit uzunluklu kayıtlar küçük bir metin şemasıyla tanımlanır (`sensors.bin.schema`);
-aynı SQL ve aynı motorlar kullanılır:
+`-o jsonl` streams the matching records. Syntax and semantic errors point at the exact
+spot with `^`:
 
 <p align="center">
-  <img src="docs/assets/windows-binary.png" alt="ikili telemetri dosyası üzerinde GROUP BY ve CSV çıktısı" width="100%">
+  <img src="docs/assets/windows-grep-errors.png" alt="jsonl output and error messages that point at the problem" width="100%">
 </p>
 
-### Diğer örnekler
+### Binary telemetry
+
+Fixed-size records are described by a small text schema (`sensors.bin.schema`); the same
+SQL and the same engines apply:
+
+<p align="center">
+  <img src="docs/assets/windows-binary.png" alt="GROUP BY and CSV output over a binary telemetry file" width="100%">
+</p>
+
+### More examples
 
 ```powershell
-# iç içe alanlar ve NULL kontrolü
+# nested fields and NULL checks
 vex "SELECT http.path, COUNT(*) FROM 'api.jsonl' WHERE http.status >= 500 AND user IS NOT NULL
      GROUP BY http.path ORDER BY 2 DESC LIMIT 10"
 
-# düz metin loglar: tek alan `line`
+# plain-text logs: a single field called `line`
 vex "SELECT COUNT(*) FROM 'access.log' WHERE line =~ ' 5[0-9][0-9] '"
 
-# Windows yolları olduğu gibi yazılabilir
+# Windows paths can be written as they are
 vex "SELECT COUNT(*) FROM 'C:\logs\new\app.jsonl' WHERE level = 'WARN'"
 
-# CSV olarak dışarı aktar
+# export as CSV
 vex -o csv "SELECT ts, service, latency_ms FROM 'app.jsonl' WHERE latency_ms > 1000" > slow.csv
 ```
 
-Sorgu dilinin tamamı (tipler, NULL kuralları, regex sözdizimi, ikili şema biçimi):
+The full query language (types, NULL rules, regex syntax, binary schema format):
 [docs/QUERY.md](docs/QUERY.md).
 
-## Girdi biçimleri
+## Input formats
 
-| biçim | seçilme | alanlar |
+| format | chosen by | fields |
 |---|---|---|
-| JSONL | `.jsonl`, `.ndjson`, `.json` veya `FORMAT jsonl` | JSON anahtarları, iç içe yollar `a.b.c`, tüm satır `_line` |
-| düz metin | diğer uzantılar veya `FORMAT lines` | `line` |
-| ikili | `.bin` veya `FORMAT binary [SCHEMA 'yol']` | şemadaki alanlar (varsayılan şema: `<dosya>.schema`) |
+| JSONL | `.jsonl`, `.ndjson`, `.json` or `FORMAT jsonl` | JSON keys, nested paths `a.b.c`, the whole line `_line` |
+| plain text | any other extension or `FORMAT lines` | `line` |
+| binary | `.bin` or `FORMAT binary [SCHEMA 'path']` | the schema's fields (default schema: `<file>.schema`) |
 
-## Doğruluk nasıl sağlanıyor
+## How correctness is ensured
 
-Her hızlı yol, basit bir referansla otomatik olarak karşılaştırılır:
+Every fast path is compared automatically with a simple reference:
 
-- **Vektör motoru ↔ satır motoru** ve **1/2/3/7 iş parçacığı ↔ tek iş parçacığı:**
-  Rastgele binlerce sorgu, kaçışlı, bozuk ve CRLF satırlar içeren rastgele veride
-  çalıştırılır; çıktılar bayt bayt aynı olmalıdır.
-- **JIT ↔ DFA ↔ NFA ↔ std::regex:** Rastgele desen ve metinlerle karşılaştırılır.
-- **AVX2 ↔ skaler çekirdekler:** Rastgele tamponlarda, hizalama ve uzunluk kenar
-  durumlarıyla karşılaştırılır.
-- **JSON çıkarıcı:** Rastgele bozulmuş satırlarla AddressSanitizer altında denenir.
-- **Tam toplam:** Python `math.fsum` ile bit düzeyinde aynıdır.
-- **Mutasyon testleri:** Kasıtlı sokulan hataların karşılaştırma testlerinde
-  yakalandığı doğrulanmıştır.
-- **CI:** GCC ve Clang ile ASan/UBSan, TSan, Windows MSVC ve MinGW derlemesi.
+- **Vector engine vs row engine** and **1/2/3/7 threads vs one thread:** thousands of
+  random queries run on random data with escaped, malformed and CRLF lines; the outputs
+  must be byte-for-byte identical.
+- **JIT vs DFA vs NFA vs std::regex:** compared on random patterns and texts.
+- **AVX2 vs scalar kernels:** compared on random buffers, including alignment and length
+  edge cases.
+- **JSON extractor:** exercised with randomly corrupted lines under AddressSanitizer.
+- **Exact sums:** bit-identical to Python's `math.fsum`.
+- **Mutation tests:** bugs injected on purpose were confirmed to be caught by the
+  comparison tests.
+- **CI:** GCC and Clang with ASan/UBSan, TSan, Windows MSVC and a MinGW build.
 
-Aynı test paketi gerçek bir Windows 11 makinesinde de çalıştırıldı:
+The same test suite was also run on a real Windows 11 machine:
 
 <p align="center">
-  <img src="docs/assets/windows-tests.png" alt="vex_tests.exe Windows'ta: 86 test, 0 hata" width="100%">
+  <img src="docs/assets/windows-tests.png" alt="vex_tests.exe on Windows: 86 tests, 0 failures" width="100%">
 </p>
 
-## Bilinen sınırlar
+## Known limitations
 
-- Yalnızca x86-64 için yazıldı. JIT x86-64 kodu üretir; SIMD dosyaları x86 intrinsics kullanır.
-- Girdi bir dosya olmalı; stdin ve boru (pipe) desteklenmiyor (`mmap` gerekir).
-- Regex: geri başvuru (backreference), lookaround ve `\b` yok. `^`/`$` yalnızca desenin
-  (veya en üst düzey bir alternatifin) başında/sonunda kullanılabilir. `.` bir UTF-8
-  karakterine, `\w \d \s` yalnızca ASCII'ye karşılık gelir.
-- `ORDER BY` ve tablo çıktısı sonuçları bellekte toplar. Çok büyük çıktılar için
-  `LIMIT` veya `-o csv` kullanın.
-- 2^53'ten büyük 64 bit tamsayılar double'a çevrilirken hassasiyet kaybeder.
-- `--stats` içindeki bozuk satır sayısı yalnızca okunan satırları kapsar. Ön filtrenin
-  hiç okumadığı satırlar sayılmaz.
+- Written for x86-64 only. The JIT emits x86-64 code and the SIMD files use x86 intrinsics.
+- Input must be a file; stdin and pipes are not supported (`mmap` is required).
+- Regex: no backreferences, lookaround or `\b`. `^`/`$` only work at the start/end of the
+  pattern (or of a top-level alternative). `.` matches one UTF-8 character; `\w \d \s`
+  are ASCII only.
+- `ORDER BY` and table output collect results in memory. Use `LIMIT` or `-o csv` for very
+  large outputs.
+- 64-bit integers above 2^53 lose precision when converted to double.
+- The malformed-line count in `--stats` only covers lines that were read; lines the
+  prefilter never looked at are not counted.
 
-## Dizin yapısı
+## Layout
 
 ```
-include/vex/   arayüzler: io, simd, scan, json, query, regex, jit, exec, util
-src/           uygulama ve CLI
-tests/         bağımlılıksız test altyapısı, birim ve karşılaştırma testleri
-tools/         JSONL ve ikili telemetri üreteçleri
-bench/         satır sayımı, regex motorları, sorgu motorları, araç karşılaştırması
-docs/          sorgu dili, mimari, ölçümler, yol haritası, README görselleri
-cmake/         MinGW-w64 araç zinciri dosyası
+include/vex/   interfaces: io, simd, scan, json, query, regex, jit, exec, util
+src/           implementation and CLI
+tests/         dependency-free test harness, unit and differential tests
+tools/         JSONL and binary telemetry generators
+bench/         line counting, regex engines, query engines, tool comparison
+docs/          query language, architecture, benchmarks, roadmap (Turkish in docs/tr/), README images
+cmake/         MinGW-w64 toolchain file
 ```
+
+## License
+
+vex is released under the [MIT License](LICENSE). Copyright (c) 2026 Mustafa Çağatay Özdem.

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 484" width="900" height="484" role="img" aria-labelledby="t d">
-  <title id="t">1 GiB JSONL üzerinde süreler</title>
-  <desc id="d">Saniye, düşük daha iyi. level = ERROR sayımı: vex 0,184, ripgrep 0,254, DuckDB 1,162. Regex sayımı: vex 0,247, ripgrep 0,205, DuckDB 1,365. Servis bazında COUNT ve AVG: vex 0,578, ripgrep desteklemiyor, DuckDB 1,424.</desc>
+  <title id="t">Times on 1 GiB of JSONL</title>
+  <desc id="d">Seconds, lower is better. level = ERROR count: vex 0.184, ripgrep 0.254, DuckDB 1.162. Regex count: vex 0.247, ripgrep 0.205, DuckDB 1.365. Per-service COUNT and AVG: vex 0.578, ripgrep not supported, DuckDB 1.424.</desc>
   <style>
     .h { font: 700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f0f4fb; }
     .s { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #8b98ad; }
@@ -12,41 +12,41 @@
     .tk { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #6e7b91; }
   </style>
   <rect width="900" height="484" rx="14" fill="#10151c"/>
-  <text class="h" x="32" y="46">1 GiB JSONL, aynı cevap, farklı süre</text>
-  <text class="s" x="32" y="72">Saniye, düşük daha iyi · 7,56 milyon satır · 2 çekirdek · sıcak önbellek · 3 denemenin en iyisi</text>
+  <text class="h" x="32" y="46">1 GiB of JSONL: same answers, different times</text>
+  <text class="s" x="32" y="72">Seconds, lower is better · 7.56 M lines · 2 cores · warm cache · best of 3 runs</text>
   <rect x="32" y="90" width="14" height="14" rx="3" fill="#338ced"/><text class="lg" x="54" y="102">vex</text>
   <rect x="106.8" y="90" width="14" height="14" rx="3" fill="#e76624"/><text class="lg" x="128.8" y="102">ripgrep 14.1</text>
   <rect x="250.0" y="90" width="14" height="14" rx="3" fill="#00a888"/><text class="lg" x="272.0" y="102">DuckDB 2.0 read_json_auto</text>
   <line x1="250.0" y1="120" x2="250.0" y2="404" stroke="#222b3a" stroke-width="1"/>
   <text class="tk" x="250.0" y="424" text-anchor="middle">0 s</text>
   <line x1="436.7" y1="120" x2="436.7" y2="404" stroke="#222b3a" stroke-width="1"/>
-  <text class="tk" x="436.7" y="424" text-anchor="middle">0,5 s</text>
+  <text class="tk" x="436.7" y="424" text-anchor="middle">0.5 s</text>
   <line x1="623.3" y1="120" x2="623.3" y2="404" stroke="#222b3a" stroke-width="1"/>
   <text class="tk" x="623.3" y="424" text-anchor="middle">1 s</text>
   <line x1="810.0" y1="120" x2="810.0" y2="404" stroke="#222b3a" stroke-width="1"/>
-  <text class="tk" x="810.0" y="424" text-anchor="middle">1,5 s</text>
+  <text class="tk" x="810.0" y="424" text-anchor="middle">1.5 s</text>
   <text class="g" x="32" y="158">level = 'ERROR'</text>
-  <text class="s" x="32" y="180">satır sayısı</text>
+  <text class="s" x="32" y="180">line count</text>
   <rect x="250" y="128" width="68.7" height="22" rx="4" fill="#338ced"/>
-  <text class="v" x="326.7" y="144">0,184</text>
+  <text class="v" x="326.7" y="144">0.184</text>
   <rect x="250" y="152" width="94.8" height="22" rx="4" fill="#e76624"/>
-  <text class="v" x="352.8" y="168">0,254</text>
+  <text class="v" x="352.8" y="168">0.254</text>
   <rect x="250" y="176" width="433.8" height="22" rx="4" fill="#00a888"/>
-  <text class="v" x="691.8" y="192">1,162</text>
+  <text class="v" x="691.8" y="192">1.162</text>
   <text class="g" x="32" y="258">msg =~ regex</text>
-  <text class="s" x="32" y="280">eşleşme sayısı</text>
+  <text class="s" x="32" y="280">match count</text>
   <rect x="250" y="228" width="92.2" height="22" rx="4" fill="#338ced"/>
-  <text class="v" x="350.2" y="244">0,247</text>
+  <text class="v" x="350.2" y="244">0.247</text>
   <rect x="250" y="252" width="76.5" height="22" rx="4" fill="#e76624"/>
-  <text class="v" x="334.5" y="268">0,205</text>
+  <text class="v" x="334.5" y="268">0.205</text>
   <rect x="250" y="276" width="509.6" height="22" rx="4" fill="#00a888"/>
-  <text class="v" x="767.6" y="292">1,365</text>
-  <text class="g" x="32" y="358">servis bazında</text>
+  <text class="v" x="767.6" y="292">1.365</text>
+  <text class="g" x="32" y="358">per service</text>
   <text class="s" x="32" y="380">COUNT + AVG</text>
   <rect x="250" y="328" width="215.8" height="22" rx="4" fill="#338ced"/>
-  <text class="v" x="473.8" y="344">0,578</text>
-  <text class="na" x="258" y="368">desteklemiyor</text>
+  <text class="v" x="473.8" y="344">0.578</text>
+  <text class="na" x="258" y="368">not supported</text>
   <rect x="250" y="376" width="531.6" height="22" rx="4" fill="#00a888"/>
-  <text class="v" x="789.6" y="392">1,424</text>
-  <text class="s" x="32" y="464">ripgrep yalnızca metin arar; vex aynı soruyu JSON alan anlamıyla cevaplar. Ayrıntılar: docs/BENCHMARKS.md</text>
+  <text class="v" x="789.6" y="392">1.424</text>
+  <text class="s" x="32" y="464">ripgrep only searches text; vex answers with JSON field semantics. Details: docs/BENCHMARKS.md</text>
 </svg>
