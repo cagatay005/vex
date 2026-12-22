@@ -13,6 +13,15 @@ python3 tools/gen_logs.py --size 1G --out data/app_1g.jsonl
 python3 bench/compare.py data/app_1g.jsonl --runs 3
 ```
 
+## Windows 11 masaüstü (16 iş parçacığı)
+
+Gerçek bir Windows 11 makinesinde, Windows PowerShell 5.1 içinde, MinGW ile derlenmiş
+`vex.exe` ile ölçüldü (README'deki ekran görüntüleri bu çalıştırmadan):
+
+| sorgu (1 GiB JSONL, 7,56 milyon satır) | süre | hız |
+|---|---:|---:|
+| `level = 'ERROR' AND msg =~ 'ERR_5[0-9]{2}'` + servis bazında COUNT/AVG | **164 ms** | 6,11 GiB/s |
+
 ## 1 GiB JSONL (7,56 milyon satır)
 
 | soru | vex | ripgrep 14.1 | DuckDB 2.0 `read_json_auto` |
@@ -51,10 +60,10 @@ deseni:
 
 | motor | GiB/s |
 |---|---:|
-| ön filtre + JIT (varsayılan) | 2,32 |
-| JIT (ön filtresiz) | 0,93 |
-| tablo DFA | 0,31 |
-| Thompson NFA | 0,04 |
+| ön filtre + JIT (varsayılan) | 3,15 |
+| JIT (ön filtresiz) | 1,03 |
+| tablo DFA | 0,37 |
+| Thompson NFA | 0,06 |
 
 `bench/bench_count.sh`, satır sayımı:
 

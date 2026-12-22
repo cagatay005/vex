@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" width="1280" height="340" role="img" aria-labelledby="title desc">
+  <title id="title">vex</title>
+  <desc id="desc">Zero-ingestion SIMD ve JIT regex analitik motoru: log ve JSONL dosyalarını veritabanına yüklemeden SQL ile sorgular.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#121c33"/>
+    </linearGradient>
+    <linearGradient id="scan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#338ced" stop-opacity="0"/>
+      <stop offset="0.7" stop-color="#338ced" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#7cc4ff" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0b1020" stop-opacity="1"/>
+      <stop offset="0.42" stop-color="#0b1020" stop-opacity="0.92"/>
+      <stop offset="0.62" stop-color="#0b1020" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#0b1020" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="card"><rect width="1280" height="340" rx="18"/></clipPath>
+    <style>
+      .log { font: 15px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #5b6b8c; }
+      .hit { fill: #ffb86b; font-weight: 700; }
+      .key { fill: #7cc4ff; }
+      .word { font: 800 112px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #f4f7ff; letter-spacing: -4px; }
+      .cursor { fill: #338ced; }
+      .tag { font: 600 25px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #dbe4f5; }
+      .sub { font: 18px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #9fb0cf; }
+      .chip { font: 600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #cfe3ff; }
+      .sweep { animation: sweep 4.5s cubic-bezier(.45,.05,.55,.95) infinite; }
+      @keyframes sweep { from { transform: translateX(-260px); } to { transform: translateX(1320px); } }
+      .blink { animation: blink 1.1s steps(1) infinite; }
+      @keyframes blink { 50% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { .sweep, .blink { animation: none; } }
+    </style>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect width="1280" height="340" fill="url(#bg)"/>
+
+    <!-- background: raw JSONL lines, the matches lit up -->
+    <g class="log" transform="translate(330 0)">
+      <text x="0" y="34">{"ts":"08:00:00.003","<tspan class="key">level</tspan>":"INFO","service":"auth","latency_ms":12.4,"status":200,"msg":"user logged in"}</text>
+      <text x="40" y="62">{"ts":"08:00:00.011","<tspan class="key">level</tspan>":"<tspan class="hit">ERROR</tspan>","service":"billing","latency_ms":812.07,"status":502,"msg":"<tspan class="hit">ERR_502</tspan> connection reset"}</text>
+      <text x="-20" y="90">{"ts":"08:00:00.016","<tspan class="key">level</tspan>":"WARN","service":"search","latency_ms":431.9,"status":429,"msg":"slow query detected"}</text>
+      <text x="20" y="118">{"ts":"08:00:00.024","<tspan class="key">level</tspan>":"INFO","service":"gateway","latency_ms":3.75,"status":200,"msg":"cache hit"}</text>
+      <text x="-10" y="146">{"ts":"08:00:00.031","<tspan class="key">level</tspan>":"<tspan class="hit">ERROR</tspan>","service":"auth","latency_ms":2100.0,"status":500,"msg":"<tspan class="hit">ERR_500</tspan> timeout"}</text>
+      <text x="30" y="174">{"ts":"08:00:00.038","<tspan class="key">level</tspan>":"INFO","service":"orders","latency_ms":41.2,"status":200,"msg":"order created"}</text>
+      <text x="0" y="202">{"ts":"08:00:00.045","<tspan class="key">level</tspan>":"INFO","service":"notify","latency_ms":2.39,"status":200,"msg":"upload finished"}</text>
+      <text x="50" y="230">{"ts":"08:00:00.052","<tspan class="key">level</tspan>":"<tspan class="hit">ERROR</tspan>","service":"storage","latency_ms":3920.5,"status":503,"msg":"<tspan class="hit">ERR_503</tspan> disk full"}</text>
+      <text x="10" y="258">{"ts":"08:00:00.059","<tspan class="key">level</tspan>":"INFO","service":"profile","latency_ms":20.1,"status":200,"msg":"token refreshed"}</text>
+      <text x="-30" y="286">{"ts":"08:00:00.066","<tspan class="key">level</tspan>":"WARN","service":"search","latency_ms":1180.0,"status":301,"msg":"retrying upstream call"}</text>
+      <text x="25" y="314">{"ts":"08:00:00.073","<tspan class="key">level</tspan>":"INFO","service":"auth","latency_ms":9.8,"status":200,"msg":"cache hit"}</text>
+    </g>
+
+    <!-- SIMD scan sweeping across the data -->
+    <rect class="sweep" x="0" y="0" width="240" height="340" fill="url(#scan)"/>
+
+    <!-- readability veil over the left part -->
+    <rect width="1280" height="340" fill="url(#fade)"/>
+
+    <!-- wordmark -->
+    <text class="word" x="64" y="158">vex<tspan class="cursor blink">_</tspan></text>
+
+    <text class="tag" x="68" y="208">Logları yükleme. Doğrudan sorgula.</text>
+    <text class="sub" x="68" y="240">Zero-ingestion SIMD + JIT-regex analitik motoru · C++20</text>
+
+    <!-- capability chips -->
+    <g transform="translate(68 268)">
+      <rect width="118" height="34" rx="17" fill="#1b2a49" stroke="#2f4a7d"/>
+      <text class="chip" x="59" y="22" text-anchor="middle">mmap</text>
+      <rect x="130" width="118" height="34" rx="17" fill="#1b2a49" stroke="#2f4a7d"/>
+      <text class="chip" x="189" y="22" text-anchor="middle">AVX2</text>
+      <rect x="260" width="170" height="34" rx="17" fill="#1b2a49" stroke="#2f4a7d"/>
+      <text class="chip" x="345" y="22" text-anchor="middle">JIT → x86-64</text>
+      <rect x="442" width="118" height="34" rx="17" fill="#1b2a49" stroke="#2f4a7d"/>
+      <text class="chip" x="501" y="22" text-anchor="middle">SQL</text>
+    </g>
+  </g>
+</svg>

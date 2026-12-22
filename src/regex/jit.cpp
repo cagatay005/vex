@@ -115,8 +115,15 @@ private:
             return;
         }
         const std::size_t mid = (l + r + 1) / 2;
-        const jit::Emitter::Label left = e_.new_label();
         e_.cmp_eax_imm32(static_cast<std::uint32_t>(ranges[mid].lo));
+        if (mid - 1 == l) {
+            // A single range on the left: branch straight to its target instead of
+            // to a block that only jumps on.
+            e_.jcc(jit::Cond::Below, label_for(ranges[l].target));
+            dispatch(ranges, mid, r);
+            return;
+        }
+        const jit::Emitter::Label left = e_.new_label();
         e_.jcc(jit::Cond::Below, left);
         dispatch(ranges, mid, r);
         e_.bind(left);
