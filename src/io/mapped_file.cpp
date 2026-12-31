@@ -99,6 +99,8 @@ MappedFile MappedFile::open(const std::string& path, AccessPattern pattern) {
 
 bool MappedFile::damaged() const noexcept { return false; }
 
+bool MappedFile::any_damaged() noexcept { return false; }
+
 void MappedFile::release() noexcept {
     if (data_ != nullptr) {
         ::UnmapViewOfFile(data_);
@@ -134,7 +136,10 @@ struct FdGuard {
 // the faulting read is retried and sees zeros. Faults elsewhere go to the handler
 // that was installed before.
 
-constexpr int kGuardSlots = 64;
+// As many as Linux allows mappings per process by default (vm.max_map_count), since
+// a file pattern can map thousands of files. Unused slots cost no memory: the table
+// is zero-initialized and its pages are only touched on use.
+constexpr int kGuardSlots = 65536;
 
 struct GuardSlot {
     std::atomic<std::uintptr_t> begin{0}; // 0 = free
@@ -143,6 +148,8 @@ struct GuardSlot {
 };
 
 GuardSlot g_slots[kGuardSlots];
+std::atomic<int> g_slots_used{0}; // slots at and above this were never taken
+std::atomic<bool> g_any_damaged{false};
 std::uintptr_t g_page_size = 4096;
 struct sigaction g_previous {};
 
@@ -151,10 +158,9 @@ void on_sigbus(int sig, siginfo_t* info, void* context) {
     // SIGBUS sent with kill/raise does not.
     const bool fault = info != nullptr && info->si_code > 0;
     const auto addr = fault ? reinterpret_cast<std::uintptr_t>(info->si_addr) : 0;
-    for (auto& slot : g_slots) {
-        if (!fault) {
-            break;
-        }
+    const int used = fault ? g_slots_used.load(std::memory_order_acquire) : 0;
+    for (int i = 0; i < used; ++i) {
+        GuardSlot& slot = g_slots[i];
         const std::uintptr_t begin = slot.begin.load(std::memory_order_acquire);
         const std::uintptr_t end = slot.end.load(std::memory_order_acquire);
         if (begin == 0 || addr < begin || addr >= end) {
@@ -167,6 +173,7 @@ void on_sigbus(int sig, siginfo_t* info, void* context) {
                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
         if (zeros != MAP_FAILED) {
             slot.damaged.store(true, std::memory_order_release);
+            g_any_damaged.store(true, std::memory_order_release);
             return;
         }
         break;
@@ -210,11 +217,17 @@ void install_sigbus_guard() {
 int guard_mapping(const void* data, std::size_t size) {
     install_sigbus_guard();
     const auto begin = reinterpret_cast<std::uintptr_t>(data);
-    for (int i = 0; i < kGuardSlots; ++i) {
+    // Start after the slot taken last, so mapping many files stays linear.
+    static std::atomic<unsigned> cursor{0};
+    for (int tries = 0; tries < kGuardSlots; ++tries) {
+        const int i = static_cast<int>(cursor.fetch_add(1) % kGuardSlots);
         std::uintptr_t expected = 0;
         if (g_slots[i].begin.compare_exchange_strong(expected, begin, std::memory_order_acq_rel)) {
             g_slots[i].damaged.store(false, std::memory_order_relaxed);
             g_slots[i].end.store(begin + size, std::memory_order_release);
+            int used = g_slots_used.load(std::memory_order_relaxed);
+            while (used <= i && !g_slots_used.compare_exchange_weak(used, i + 1)) {
+            }
             return i;
         }
     }
@@ -233,6 +246,8 @@ void unguard_mapping(int slot) noexcept {
 bool MappedFile::damaged() const noexcept {
     return guard_ >= 0 && g_slots[guard_].damaged.load(std::memory_order_acquire);
 }
+
+bool MappedFile::any_damaged() noexcept { return g_any_damaged.load(std::memory_order_acquire); }
 
 MappedFile MappedFile::open(const std::string& path, AccessPattern pattern) {
     FdGuard guard{::open(path.c_str(), O_RDONLY | O_CLOEXEC)};

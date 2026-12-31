@@ -188,9 +188,41 @@ unsigned thread_count(const ExecOptions& options, std::size_t bytes) {
     return threads;
 }
 
-// The records of the input: text formats without a byte order mark, binary as it is.
-std::string_view source_content(const Plan& plan, std::string_view data) {
-    return plan.format == SourceFormat::Binary ? data : scan::text_content(data, plan.source);
+// The records of each input: text without its byte order mark, binary as it is.
+std::vector<std::string_view> contents(const Plan& plan, const std::vector<Input>& inputs) {
+    std::vector<std::string_view> out;
+    out.reserve(inputs.size());
+    for (const auto& input : inputs) {
+        out.push_back(plan.format == SourceFormat::Binary
+                          ? input.data
+                          : scan::text_content(input.data, input.name));
+    }
+    return out;
+}
+
+std::size_t total_size(const std::vector<std::string_view>& pieces) {
+    std::size_t bytes = 0;
+    for (const auto& piece : pieces) {
+        bytes += piece.size();
+    }
+    return bytes;
+}
+
+// Cuts the inputs into about `parts` chunks of similar size, in input order. A chunk
+// never spans two inputs, so there is at least one per non-empty input.
+std::vector<std::string_view> make_chunks(const Plan& plan,
+                                          const std::vector<std::string_view>& pieces,
+                                          std::size_t parts) {
+    std::vector<std::string_view> chunks;
+    const std::size_t target = total_size(pieces) / std::max<std::size_t>(parts, 1) + 1;
+    for (const auto& piece : pieces) {
+        const std::size_t share = (piece.size() + target - 1) / target;
+        const auto cut = plan.format == SourceFormat::Binary
+                             ? split_records(piece, plan.schema.record_size, share)
+                             : split_lines(piece, share);
+        chunks.insert(chunks.end(), cut.begin(), cut.end());
+    }
+    return chunks;
 }
 
 void scan_with(const Plan& plan, const ExecOptions& options, std::string_view data, Partial& out) {
@@ -205,19 +237,21 @@ void scan_with(const Plan& plan, const ExecOptions& options, std::string_view da
 
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats) {
-    data = source_content(plan, data);
-    const unsigned threads = thread_count(options, data.size());
+    return execute(plan, std::vector<Input>{{data, plan.source}}, options, stats);
+}
+
+ResultTable execute(const Plan& plan, const std::vector<Input>& inputs, const ExecOptions& options,
+                    ExecStats& stats) {
+    const auto pieces = contents(plan, inputs);
+    const unsigned threads = thread_count(options, total_size(pieces));
 
     Partial total;
-    if (threads <= 1) {
-        scan_with(plan, options, data, total);
+    if (threads <= 1 && pieces.size() == 1) {
+        scan_with(plan, options, pieces[0], total);
     } else {
         // More chunks than threads, so a slow chunk does not hold everyone up.
         const std::size_t parts = std::size_t{threads} * 4;
-        const std::vector<std::string_view> chunks =
-            plan.format == SourceFormat::Binary
-                ? split_records(data, plan.schema.record_size, parts)
-                : split_lines(data, parts);
+        const std::vector<std::string_view> chunks = make_chunks(plan, pieces, parts);
         std::vector<Partial> partials(chunks.size());
         std::atomic<std::size_t> next{0};
         std::exception_ptr error;
@@ -281,15 +315,19 @@ void add_stats(ExecStats& into, const ExecStats& from) {
 
 void execute_stream(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats, const RowSink& sink) {
+    execute_stream(plan, std::vector<Input>{{data, plan.source}}, options, stats, sink);
+}
+
+void execute_stream(const Plan& plan, const std::vector<Input>& inputs, const ExecOptions& options,
+                    ExecStats& stats, const RowSink& sink) {
     stats = ExecStats{};
-    data = source_content(plan, data);
-    const unsigned threads = thread_count(options, data.size());
+    const auto pieces = contents(plan, inputs);
+    const std::size_t bytes = total_size(pieces);
+    const unsigned threads = thread_count(options, bytes);
     // Bounded chunks keep the rows held in memory bounded too.
     const std::size_t parts = std::max<std::size_t>(std::size_t{threads} * 4,
-                                                    data.size() / kStreamChunkBytes + 1);
-    const std::vector<std::string_view> chunks =
-        plan.format == SourceFormat::Binary ? split_records(data, plan.schema.record_size, parts)
-                                            : split_lines(data, parts);
+                                                    bytes / kStreamChunkBytes + 1);
+    const std::vector<std::string_view> chunks = make_chunks(plan, pieces, parts);
     std::uint64_t emitted = 0;
 
     // Hands the rows of chunk `p` to the sink; false once LIMIT is reached or the

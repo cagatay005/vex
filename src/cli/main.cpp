@@ -1,6 +1,7 @@
 #include "vex/exec/executor.hpp"
 #include "vex/exec/output.hpp"
 #include "vex/exec/plan.hpp"
+#include "vex/io/file_pattern.hpp"
 #include "vex/io/mapped_file.hpp"
 #include "vex/query/error.hpp"
 #include "vex/query/parser.hpp"
@@ -42,6 +43,8 @@ void print_usage(std::FILE* out) {
         "  vex count [--stats] [--isa=scalar|sse2|avx2] <file>...\n"
         "  vex cpu\n"
         "  vex --version\n"
+        "\n"
+        "'file' and <file> may contain * and ? to read several files: 'logs/*.jsonl'\n"
         "\n"
         "options:\n"
         "  -o, --output=table|csv|json|jsonl   result format (default: table)\n"
@@ -159,7 +162,17 @@ int run_count(const Options& o) {
     std::size_t total_bytes = 0;
     int status = 0;
     const auto start = Clock::now();
-    for (const auto& path : o.positional) {
+    std::vector<std::string> paths;
+    for (const auto& pattern : o.positional) {
+        try {
+            const auto files = vex::io::expand_path(pattern);
+            paths.insert(paths.end(), files.begin(), files.end());
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "vex: %s\n", e.what());
+            status = 1;
+        }
+    }
+    for (const auto& path : paths) {
         try {
             const auto file = vex::io::MappedFile::open(path);
             const std::size_t lines = vex::scan::count_lines(vex::scan::text_content(file.view(), path));
@@ -172,7 +185,7 @@ int run_count(const Options& o) {
             status = 1;
         }
     }
-    if (o.positional.size() > 1) {
+    if (paths.size() > 1 || o.positional.size() > 1) {
         std::printf("%zu total\n", total_lines);
     }
     if (o.stats) {
@@ -226,7 +239,20 @@ int run_query(const Options& o) {
 
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    const auto file = vex::io::MappedFile::open(plan.source);
+    const auto paths = vex::io::expand_path(plan.source);
+    std::vector<vex::io::MappedFile> files;
+    std::vector<vex::exec::Input> inputs;
+    for (const auto& path : paths) {
+        files.push_back(vex::io::MappedFile::open(path));
+        inputs.push_back({files.back().view(), path});
+    }
+    const auto check_files = [&] {
+        if (vex::io::MappedFile::any_damaged()) {
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                check_unchanged(files[i], paths[i]);
+            }
+        }
+    };
     vex::exec::ExecStats stats;
     vex::exec::ExecOptions exec = o.exec;
     exec.count_records = o.stats; // exact line counts cost an extra pass; only for --stats
@@ -238,16 +264,16 @@ int run_query(const Options& o) {
         // Rows are final as soon as they are found: write them while scanning.
         // Rows read after the file shrank are never written: the damage flag is
         // set before the first zero byte can be read.
-        vex::exec::execute_stream(plan, file.view(), exec, stats,
+        vex::exec::execute_stream(plan, inputs, exec, stats,
                                   [&](std::vector<vex::exec::Cell>&& row) {
-                                      check_unchanged(file, plan.source);
+                                      check_files();
                                       writer.add(std::move(row));
                                       return true;
                                   });
-        check_unchanged(file, plan.source);
+        check_files();
     } else {
-        auto result = vex::exec::execute(plan, file.view(), exec, stats);
-        check_unchanged(file, plan.source);
+        auto result = vex::exec::execute(plan, inputs, exec, stats);
+        check_files();
         for (auto& row : result.rows) {
             writer.add(std::move(row));
         }

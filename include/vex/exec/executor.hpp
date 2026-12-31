@@ -75,9 +75,18 @@ std::vector<std::string_view> split_lines(std::string_view data, std::size_t par
 std::vector<std::string_view> split_records(std::string_view data, std::size_t record_size,
                                             std::size_t parts);
 
+// One file (or buffer) of the source.
+struct Input {
+    std::string_view data;
+    std::string name; // for error messages
+};
+
 // Runs a plan over the whole input. With several threads the input is split into
 // line-aligned chunks scanned in parallel; partial results are merged in input
-// order, so the output is the same for every thread count.
+// order, so the output is the same for every thread count. Several inputs are read
+// in the given order, as if they were concatenated; no record spans two of them.
+ResultTable execute(const Plan& plan, const std::vector<Input>& inputs, const ExecOptions& options,
+                    ExecStats& stats);
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats);
 
@@ -95,6 +104,8 @@ using RowSink = std::function<bool(std::vector<Cell>&& row)>;
 // workers run at most a few chunks ahead of the output, so memory does not grow
 // with the input or the result. If `sink` throws, the scan stops, the workers are
 // joined and the exception is rethrown.
+void execute_stream(const Plan& plan, const std::vector<Input>& inputs, const ExecOptions& options,
+                    ExecStats& stats, const RowSink& sink);
 void execute_stream(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats, const RowSink& sink);
 

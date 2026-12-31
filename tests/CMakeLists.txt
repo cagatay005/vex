@@ -5,6 +5,7 @@ add_executable(vex_tests
   test_newline.cpp
   test_lines.cpp
   test_encoding.cpp
+  test_file_pattern.cpp
   test_lexer.cpp
   test_parser.cpp
   test_json.cpp
@@ -54,6 +55,12 @@ set_tests_properties(cli_utf16_error PROPERTIES PASS_REGULAR_EXPRESSION "^vex: .
 
 add_test(NAME cli_count_utf16_error COMMAND vex count ${CMAKE_CURRENT_SOURCE_DIR}/data/utf16.jsonl)
 set_tests_properties(cli_count_utf16_error PROPERTIES PASS_REGULAR_EXPRESSION "^vex: .*is UTF-16 text")
+
+add_test(NAME cli_file_pattern COMMAND vex -o csv "SELECT COUNT(*) FROM '${CMAKE_CURRENT_SOURCE_DIR}/data/s*.jsonl'")
+set_tests_properties(cli_file_pattern PROPERTIES PASS_REGULAR_EXPRESSION "^COUNT\\(\\*\\)\n5\n$")
+
+add_test(NAME cli_file_pattern_no_match COMMAND vex "SELECT COUNT(*) FROM '${CMAKE_CURRENT_SOURCE_DIR}/data/*.nope'")
+set_tests_properties(cli_file_pattern_no_match PROPERTIES PASS_REGULAR_EXPRESSION "^vex: no files match")
 
 # A full disk must not end in exit code 0 with a truncated result.
 if(EXISTS /dev/full)

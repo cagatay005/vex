@@ -35,6 +35,10 @@ public:
     // Only POSIX systems need this: Windows refuses to truncate a mapped file.
     bool damaged() const noexcept;
 
+    // True if any mapping of this process was ever damaged: a cheap first check for
+    // code that watches many files.
+    static bool any_damaged() noexcept;
+
 private:
     MappedFile(const char* data, std::size_t size, int guard = -1) noexcept
         : data_(data), size_(size), guard_(guard) {}

@@ -1,6 +1,7 @@
 #include "vex/exec/plan.hpp"
 
 #include "vex/exec/line_filter.hpp"
+#include "vex/io/file_pattern.hpp"
 
 #include "vex/query/error.hpp"
 
@@ -139,6 +140,11 @@ public:
             try {
                 plan_.schema = load_schema(schema_path);
             } catch (const SchemaError& e) {
+                if (q.schema.empty() && io::has_wildcard(q.source)) {
+                    throw QueryError("a file pattern of binary files needs an explicit schema: "
+                                     "FROM '...' SCHEMA 'path'",
+                                     0);
+                }
                 throw QueryError(e.what(), 0);
             }
         }
