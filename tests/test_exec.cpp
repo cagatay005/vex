@@ -50,6 +50,9 @@ TEST_CASE("exec: IN and BETWEEN") {
         // "200" and 200 both equal the number 200, and a missing status is unknown.
         CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE status IN (200, 429)", kLogs, engine),
                  std::string("ms\n10\n30\n120\n"));
+        // The other way round: a numeric string in the list equals the number 429.
+        CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE status IN ('200', '429')", kLogs, engine),
+                 std::string("ms\n10\n30\n120\n"));
         CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE status NOT IN (200, 429)", kLogs, engine),
                  std::string("ms\n250.5\n1000\n"));
         CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE status NOT IN (200, NULL)", kLogs, engine),
