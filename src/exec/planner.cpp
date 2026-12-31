@@ -23,6 +23,10 @@ const char* format_name(SourceFormat format) noexcept {
         return "lines";
     case SourceFormat::Binary:
         return "binary";
+    case SourceFormat::Csv:
+        return "csv";
+    case SourceFormat::Tsv:
+        return "tsv";
     }
     return "?";
 }
@@ -53,7 +57,13 @@ SourceFormat resolve_format(const query::Query& q, const PlanOptions& options) {
         if (name == "binary" || name == "bin") {
             return SourceFormat::Binary;
         }
-        throw QueryError("unknown format '" + name + "' (use jsonl, lines or binary)", 0);
+        if (name == "csv") {
+            return SourceFormat::Csv;
+        }
+        if (name == "tsv") {
+            return SourceFormat::Tsv;
+        }
+        throw QueryError("unknown format '" + name + "' (use jsonl, csv, tsv, lines or binary)", 0);
     }
     if (is_standard_input(q.source)) {
         return q.schema.empty() ? SourceFormat::Jsonl : SourceFormat::Binary;
@@ -61,6 +71,12 @@ SourceFormat resolve_format(const query::Query& q, const PlanOptions& options) {
     if (ends_with(q.source, ".jsonl") || ends_with(q.source, ".ndjson") ||
         ends_with(q.source, ".json")) {
         return SourceFormat::Jsonl;
+    }
+    if (ends_with(q.source, ".csv")) {
+        return SourceFormat::Csv;
+    }
+    if (ends_with(q.source, ".tsv")) {
+        return SourceFormat::Tsv;
     }
     if (ends_with(q.source, ".bin") || !q.schema.empty()) {
         return SourceFormat::Binary;
@@ -135,7 +151,7 @@ const Expr* find_aggregate(const Expr& e) {
 
 class Planner {
 public:
-    Planner(const query::Query& q, const PlanOptions& options) : q_(q) {
+    Planner(const query::Query& q, const PlanOptions& options) : q_(q), columns_(options.columns) {
         plan_.source = q.source;
         plan_.format = resolve_format(q, options);
         if (plan_.format == SourceFormat::Binary) {
@@ -230,6 +246,20 @@ private:
             }
             return;
         }
+        if (is_csv(plan_.format)) {
+            if (!columns_) {
+                throw QueryError("SELECT * needs the CSV header, which is not available here", 7);
+            }
+            if (columns_->empty()) {
+                throw QueryError("the CSV source is empty: it has no header", 7);
+            }
+            for (const auto& name : *columns_) {
+                plan_.outputs.push_back(field_node({name}, 7));
+                plan_.column_names.push_back(name);
+                select_texts_.push_back(query::to_string(*make_field_expr({name})));
+            }
+            return;
+        }
         plan_.outputs.push_back(make_node(Op::RawLine));
         plan_.column_names.push_back("_line");
         select_texts_.push_back("_line");
@@ -283,7 +313,36 @@ private:
         return plan_.fields.size() - 1;
     }
 
+    NodePtr csv_node(const std::vector<std::string>& path, std::size_t offset) {
+        std::string name; // CSV has no nesting: `user.name` is a column with that name
+        for (const auto& part : path) {
+            name += (name.empty() ? "" : ".") + part;
+        }
+        const bool known =
+            columns_ && std::find(columns_->begin(), columns_->end(), name) != columns_->end();
+        if (name == "_line" && !known) {
+            return make_node(Op::RawLine);
+        }
+        if (columns_ && !known) {
+            std::string message = "column '" + name + "' is not in the CSV header";
+            constexpr std::size_t kShown = 20;
+            for (std::size_t i = 0; i < std::min(columns_->size(), kShown); ++i) {
+                message += (i == 0 ? " (" : ", ") + (*columns_)[i];
+            }
+            if (!columns_->empty()) {
+                message += columns_->size() > kShown ? ", ...)" : ")";
+            }
+            throw QueryError(message, offset);
+        }
+        auto n = make_node(Op::Field);
+        n->index = static_cast<int>(field_slot({name}));
+        return n;
+    }
+
     NodePtr field_node(const std::vector<std::string>& path, std::size_t offset) {
+        if (is_csv(plan_.format)) {
+            return csv_node(path, offset);
+        }
         if (path.size() == 1 && path[0] == "_line" && plan_.format != SourceFormat::Binary) {
             return make_node(Op::RawLine);
         }
@@ -506,6 +565,7 @@ private:
     }
 
     const query::Query& q_;
+    const std::optional<std::vector<std::string>>& columns_;
     Plan plan_;
     std::vector<std::string> group_texts_;
     std::vector<std::string> select_texts_;
@@ -613,6 +673,10 @@ void walk(const Node& node, void (*fn)(const Node&, void*), void* user) {
     for (const auto& item : node.list) {
         walk(*item, fn, user);
     }
+}
+
+SourceFormat source_format(const query::Query& query, const PlanOptions& options) {
+    return resolve_format(query, options);
 }
 
 Plan make_plan(const query::Query& query, const PlanOptions& options) {

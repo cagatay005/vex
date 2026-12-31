@@ -13,7 +13,11 @@
 
 namespace vex::exec {
 
-enum class SourceFormat { Jsonl, Lines, Binary };
+enum class SourceFormat { Jsonl, Lines, Binary, Csv, Tsv };
+
+inline bool is_csv(SourceFormat format) noexcept {
+    return format == SourceFormat::Csv || format == SourceFormat::Tsv;
+}
 
 const char* format_name(SourceFormat format) noexcept;
 
@@ -116,10 +120,16 @@ struct Plan {
 
 struct PlanOptions {
     std::string format; // overrides the FORMAT clause / file extension when set
+    // CSV sources: the column names (see csv_columns). They are needed for SELECT * and
+    // to report unknown columns; without them any column name is accepted.
+    std::optional<std::vector<std::string>> columns;
 };
 
 // FROM '-' reads standard input. Its format is JSONL unless FORMAT says otherwise.
 inline bool is_standard_input(const std::string& source) { return source == "-"; }
+
+// The format a query reads its source as. Throws query::QueryError.
+SourceFormat source_format(const query::Query& query, const PlanOptions& options = {});
 
 // Validates and compiles a parsed query. Throws query::QueryError.
 Plan make_plan(const query::Query& query, const PlanOptions& options = {});

@@ -33,11 +33,17 @@ bool number_like(std::string_view s) {
     return true;
 }
 
-void add(LineFilter& f, const Node& subject, std::string literal) {
+void add(LineFilter& f, const Node& subject, std::string literal, bool csv) {
     if (literal.empty()) {
         return;
     }
-    if (subject.op == Op::RawLine) {
+    if (csv && subject.op == Op::Field) {
+        // A quoted CSV field differs from its value only where "" stands for ". Text
+        // without a quote therefore appears verbatim in the record, always.
+        if (!number_like(literal) && literal.find('"') == std::string::npos) {
+            f.in_line.push_back(std::move(literal));
+        }
+    } else if (subject.op == Op::RawLine) {
         f.in_line.push_back(std::move(literal));
     } else if (subject.op == Op::Field && !number_like(literal)) {
         f.in_values.push_back(std::move(literal));
@@ -65,7 +71,7 @@ LineFilter make_line_filter(const Plan& plan) {
                 double ignored;
                 // '500' also equals the number 500, whose text in the line may differ.
                 if (!json::parse_number(lit->literal.text, ignored)) {
-                    add(f, *subject, lit->literal.text);
+                    add(f, *subject, lit->literal.text, is_csv(plan.format));
                 }
             }
             break;
@@ -74,7 +80,7 @@ LineFilter make_line_filter(const Plan& plan) {
         case Op::Like:
         case Op::Contains:
             if (n->pattern) {
-                add(f, *n->a, n->pattern->required_substring());
+                add(f, *n->a, n->pattern->required_substring(), is_csv(plan.format));
             }
             break;
         default:

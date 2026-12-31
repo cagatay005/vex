@@ -11,6 +11,7 @@ add_library(vex_core STATIC
   query/ast.cpp
   query/parser.cpp
   json/extract.cpp
+  csv/csv.cpp
   json/scan_avx2.cpp
   exec/value.cpp
   exec/pattern.cpp

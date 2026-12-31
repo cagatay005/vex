@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -50,7 +51,7 @@ void print_usage(std::FILE* out) {
         "\n"
         "options:\n"
         "  -o, --output=table|csv|json|jsonl   result format (default: table)\n"
-        "  --format=jsonl|lines                input format (default: from FORMAT or extension)\n"
+        "  --format=jsonl|csv|tsv|lines        input format (default: from FORMAT or extension)\n"
         "  --engine=row|vector                 execution engine (default: vector)\n"
         "  -j, --threads=N                     worker threads (default 0 = all cores)\n"
         "  --isa=scalar|sse2|avx2              force a SIMD level\n"
@@ -228,9 +229,69 @@ int run_count(const Options& o) {
     return status;
 }
 
-vex::exec::Plan plan_query(const std::string& text, const Options& o) {
-    const auto query = vex::query::parse(text);
-    return vex::exec::make_plan(query, o.plan);
+// The data a query reads: mapped files, or standard input.
+struct Source {
+    std::vector<std::string> paths;
+    std::vector<vex::io::MappedFile> files;
+    std::vector<vex::exec::Input> inputs;
+    std::unique_ptr<vex::io::StandardInput> pipe;
+    std::string pipe_head; // read from the pipe while planning
+
+    void open_files(const std::string& source) {
+        paths = vex::io::expand_path(source);
+        for (const auto& path : paths) {
+            files.push_back(vex::io::MappedFile::open(path));
+            inputs.push_back({files.back().view(), path});
+        }
+    }
+
+    // Throws if a file shrank while it was being read.
+    void check() const {
+        if (vex::io::MappedFile::any_damaged()) {
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                check_unchanged(files[i], paths[i]);
+            }
+        }
+    }
+
+    bool read_pipe(std::string& out) {
+        if (!pipe_head.empty()) {
+            out += pipe_head;
+            pipe_head.clear();
+            return true;
+        }
+        return pipe->read(out);
+    }
+};
+
+// Plans a query and opens its source. The source comes first for CSV, whose header
+// names the columns.
+vex::exec::Plan open_query(const vex::query::Query& query, const Options& o, Source& source) {
+    const bool piped = vex::exec::is_standard_input(query.source);
+    vex::exec::PlanOptions options = o.plan;
+    const auto format = vex::exec::source_format(query, options);
+    if (!vex::exec::is_csv(format)) {
+        auto plan = vex::exec::make_plan(query, options);
+        if (piped) {
+            source.pipe = std::make_unique<vex::io::StandardInput>();
+        } else {
+            source.open_files(query.source);
+        }
+        return plan;
+    }
+    if (piped) {
+        source.pipe = std::make_unique<vex::io::StandardInput>();
+        std::vector<std::string> columns;
+        bool more = true;
+        while (!vex::exec::csv_stream_columns(format, source.pipe_head, !more, columns)) {
+            more = source.pipe->read(source.pipe_head);
+        }
+        options.columns = std::move(columns);
+    } else {
+        source.open_files(query.source);
+        options.columns = vex::exec::csv_columns(format, source.inputs);
+    }
+    return vex::exec::make_plan(query, options);
 }
 
 int run_explain(const Options& o) {
@@ -241,7 +302,14 @@ int run_explain(const Options& o) {
     const std::string& text = o.positional[0];
     try {
         const auto query = vex::query::parse(text);
-        const auto plan = vex::exec::make_plan(query, o.plan);
+        vex::exec::PlanOptions options = o.plan;
+        const auto format = vex::exec::source_format(query, options);
+        if (vex::exec::is_csv(format) && !vex::exec::is_standard_input(query.source)) {
+            Source source;
+            source.open_files(query.source);
+            options.columns = vex::exec::csv_columns(format, source.inputs);
+        }
+        const auto plan = vex::exec::make_plan(query, options);
         std::printf("query:      %s\n%s", vex::query::to_string(query).c_str(),
                     vex::exec::explain(plan).c_str());
         std::printf("engine:     %s, isa=%s\n", vex::exec::engine_name(o.exec.engine),
@@ -259,31 +327,17 @@ int run_query(const Options& o) {
         return 2;
     }
     const std::string& text = o.positional[0];
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    Source source;
     vex::exec::Plan plan;
     try {
-        plan = plan_query(text, o);
+        plan = open_query(vex::query::parse(text), o, source);
     } catch (const vex::query::QueryError& e) {
         std::fputs(vex::query::format_error(text, e).c_str(), stderr);
         return 2;
     }
 
-    using Clock = std::chrono::steady_clock;
-    const auto start = Clock::now();
-    const bool piped = vex::exec::is_standard_input(plan.source);
-    const auto paths = piped ? std::vector<std::string>{} : vex::io::expand_path(plan.source);
-    std::vector<vex::io::MappedFile> files;
-    std::vector<vex::exec::Input> inputs;
-    for (const auto& path : paths) {
-        files.push_back(vex::io::MappedFile::open(path));
-        inputs.push_back({files.back().view(), path});
-    }
-    const auto check_files = [&] {
-        if (vex::io::MappedFile::any_damaged()) {
-            for (std::size_t i = 0; i < files.size(); ++i) {
-                check_unchanged(files[i], paths[i]);
-            }
-        }
-    };
     vex::exec::ExecStats stats;
     vex::exec::ExecOptions exec = o.exec;
     exec.count_records = o.stats; // exact line counts cost an extra pass; only for --stats
@@ -291,19 +345,18 @@ int run_query(const Options& o) {
         plan.column_names.begin(),
         plan.column_names.begin() + static_cast<std::ptrdiff_t>(plan.visible_columns));
     vex::exec::ResultWriter writer(stdout, o.output, std::move(columns));
-    if (piped) {
-        vex::io::StandardInput input;
-        const vex::exec::ByteSource source = [&](std::string& out) { return input.read(out); };
+    if (source.pipe) {
+        const vex::exec::ByteSource bytes = [&](std::string& out) { return source.read_pipe(out); };
         if (vex::exec::streamable(plan)) {
             vex::exec::execute_pipe_stream(
-                plan, source, exec, stats,
+                plan, bytes, exec, stats,
                 [&](std::vector<vex::exec::Cell>&& row) {
                     writer.add(std::move(row));
                     return true;
                 },
                 [&] { writer.flush(); });
         } else {
-            auto result = vex::exec::execute_pipe(plan, source, exec, stats);
+            auto result = vex::exec::execute_pipe(plan, bytes, exec, stats);
             for (auto& row : result.rows) {
                 writer.add(std::move(row));
             }
@@ -312,16 +365,16 @@ int run_query(const Options& o) {
         // Rows are final as soon as they are found: write them while scanning.
         // Rows read after the file shrank are never written: the damage flag is
         // set before the first zero byte can be read.
-        vex::exec::execute_stream(plan, inputs, exec, stats,
+        vex::exec::execute_stream(plan, source.inputs, exec, stats,
                                   [&](std::vector<vex::exec::Cell>&& row) {
-                                      check_files();
+                                      source.check();
                                       writer.add(std::move(row));
                                       return true;
                                   });
-        check_files();
+        source.check();
     } else {
-        auto result = vex::exec::execute(plan, inputs, exec, stats);
-        check_files();
+        auto result = vex::exec::execute(plan, source.inputs, exec, stats);
+        source.check();
         for (auto& row : result.rows) {
             writer.add(std::move(row));
         }

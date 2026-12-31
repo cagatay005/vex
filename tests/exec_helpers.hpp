@@ -10,12 +10,22 @@
 
 namespace vex::test {
 
+// Plans a query over in-memory data; CSV sources take their columns from its header.
+inline exec::Plan plan_for(std::string_view query, std::string_view data) {
+    const auto parsed = query::parse(query);
+    exec::PlanOptions options;
+    const auto format = exec::source_format(parsed);
+    if (exec::is_csv(format)) {
+        options.columns = exec::csv_columns(format, {{data, "test"}});
+    }
+    return exec::make_plan(parsed, options);
+}
+
 // Runs a query over in-memory data and renders the result as CSV.
 inline std::string run_csv(std::string_view query, std::string_view data,
                            exec::Engine engine = exec::Engine::Row, unsigned threads = 1,
                            exec::ExecStats* stats_out = nullptr) {
-    const auto parsed = query::parse(query);
-    const auto plan = exec::make_plan(parsed);
+    const auto plan = plan_for(query, data);
     exec::ExecOptions options;
     options.engine = engine;
     options.threads = threads;
@@ -32,8 +42,7 @@ inline std::string run_csv(std::string_view query, std::string_view data,
 inline std::string run_stream_csv(std::string_view query, std::string_view data,
                                   exec::Engine engine, unsigned threads,
                                   exec::ExecStats* stats_out = nullptr) {
-    const auto parsed = query::parse(query);
-    const auto plan = exec::make_plan(parsed);
+    const auto plan = plan_for(query, data);
     exec::ExecOptions options;
     options.engine = engine;
     options.threads = threads;

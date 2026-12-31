@@ -185,8 +185,9 @@ void collect_slots(const Node& n, std::vector<char>& used) {
 
 class VectorScanner {
 public:
-    VectorScanner(const Plan& plan, Partial& out, bool count_records)
-        : plan_(plan), out_(out), count_records_(count_records), slots_(plan.fields.size()), values_(kBatch * slots_),
+    VectorScanner(const Plan& plan, Partial& out, bool count_records, const CsvLayout* layout)
+        : plan_(plan), out_(out), count_records_(count_records), layout_(layout),
+          parsed_(plan.format == SourceFormat::Jsonl || layout != nullptr), slots_(plan.fields.size()), values_(kBatch * slots_),
           scratch_(kBatch * slots_), numbers_(kBatch * slots_), category_(kBatch * slots_),
           numbers_ready_(slots_, 0), keys_(plan.group_keys.size()),
           line_filter_(make_line_filter(plan)), top_(plan, out.rows) {
@@ -210,6 +211,11 @@ public:
         filter_extractor_ = std::make_unique<json::Extractor>(*filter_set_);
         rest_extractor_ = std::make_unique<json::Extractor>(*rest_set_);
         raw_.resize(slots_ + 1);
+        if (layout != nullptr) {
+            filter_csv_ = make_csv_extractor(filter_slots_);
+            rest_csv_ = make_csv_extractor(rest_slots_);
+            csv_raw_.resize(slots_ + 1);
+        }
         if (plan.format == SourceFormat::Binary) {
             for (const auto& path : plan.fields) {
                 binary_fields_.push_back(&plan.schema.fields[static_cast<std::size_t>(
@@ -224,11 +230,29 @@ public:
             run_binary(data);
             return;
         }
+        // Without quotes every line is a CSV record, and the line paths apply.
+        if (layout_ != nullptr && data.find('"') != std::string_view::npos) {
+            run_reader(csv::RecordReader(data, layout_->delimiter));
+            return;
+        }
         if (!line_filter_.empty()) {
             run_candidates(data);
             return;
         }
-        scan::LineReader reader(data);
+        run_reader(scan::LineReader(data));
+    }
+
+private:
+    std::unique_ptr<csv::Extractor> make_csv_extractor(const std::vector<std::size_t>& slots) const {
+        std::vector<int> wanted;
+        for (const std::size_t s : slots) {
+            wanted.push_back(layout_->slot_column[s]);
+        }
+        return std::make_unique<csv::Extractor>(wanted, layout_->columns, layout_->delimiter);
+    }
+
+    template <typename Reader>
+    void run_reader(Reader reader) {
         while (true) {
             n_ = 0;
             std::string_view line;
@@ -249,7 +273,6 @@ public:
         }
     }
 
-private:
     void count_lines_in(const char* begin, const char* end) {
         if (count_records_ && end > begin) {
             out_.stats.records += simd::count_newlines(begin, static_cast<std::size_t>(end - begin));
@@ -351,11 +374,13 @@ private:
 
     // Extracts `slots` (via `extractor`) for the rows in `rows`; returns the rows
     // that turned out to be empty or malformed.
-    Bits extract(json::Extractor& extractor, const std::vector<std::size_t>& slots,
-                 const Bits& rows) {
+    Bits extract(json::Extractor& extractor, const csv::Extractor* csv_extractor,
+                 const std::vector<std::size_t>& slots, const Bits& rows) {
         Bits bad;
         rows.for_each([&](std::size_t i) {
-            const auto status = extractor.extract(lines_[i], raw_.data());
+            const auto status = csv_extractor != nullptr
+                                    ? csv_extractor->extract(lines_[i], csv_raw_)
+                                    : extractor.extract(lines_[i], raw_.data());
             if (status != json::LineStatus::Ok) {
                 bad.set(i);
                 if (status == json::LineStatus::Malformed) {
@@ -365,7 +390,9 @@ private:
             }
             for (std::size_t k = 0; k < slots.size(); ++k) {
                 const std::size_t s = slots[k];
-                value(i, s) = to_value(raw_[k], scratch_[i * slots_ + s]);
+                std::string& scratch = scratch_[i * slots_ + s];
+                value(i, s) = csv_extractor != nullptr ? csv_value(csv_raw_[k], scratch)
+                                                       : to_value(raw_[k], scratch);
             }
         });
         return bad;
@@ -381,8 +408,9 @@ private:
                 }
             }
         }
-        if (plan_.format == SourceFormat::Jsonl) {
-            valid = valid.minus(extract(*filter_extractor_, filter_slots_, valid));
+        if (parsed_) {
+            valid = valid.minus(
+                extract(*filter_extractor_, filter_csv_.get(), filter_slots_, valid));
         }
 
         valid_cache_ = valid;
@@ -390,8 +418,9 @@ private:
         if (plan_.where) {
             selected = filter(*plan_.where, valid).t;
         }
-        if (plan_.format == SourceFormat::Jsonl && !rest_slots_.empty() && !selected.none()) {
-            selected = selected.minus(extract(*rest_extractor_, rest_slots_, selected));
+        if (parsed_ && !rest_slots_.empty() && !selected.none()) {
+            selected = selected.minus(
+                extract(*rest_extractor_, rest_csv_.get(), rest_slots_, selected));
         }
         out_.stats.matched += selected.count();
 
@@ -600,6 +629,8 @@ private:
     const Plan& plan_;
     Partial& out_;
     bool count_records_;
+    const CsvLayout* layout_; // CSV sources only
+    bool parsed_;             // JSONL or CSV: fields are extracted from the record
     std::size_t slots_;
     std::vector<std::size_t> filter_slots_;
     std::vector<std::size_t> rest_slots_;
@@ -608,6 +639,9 @@ private:
     std::unique_ptr<json::Extractor> filter_extractor_;
     std::unique_ptr<json::Extractor> rest_extractor_;
     std::vector<json::RawValue> raw_;
+    std::unique_ptr<csv::Extractor> filter_csv_;
+    std::unique_ptr<csv::Extractor> rest_csv_;
+    std::vector<csv::RawField> csv_raw_;
 
     std::array<std::string_view, kBatch> lines_{};
     std::size_t n_ = 0;
@@ -627,11 +661,12 @@ private:
 
 } // namespace
 
-void scan_vector(const Plan& plan, std::string_view data, Partial& out, bool count_records) {
+void scan_vector(const Plan& plan, std::string_view data, Partial& out, bool count_records,
+                 const CsvLayout* layout) {
     if (plan.limit && *plan.limit == 0 && !plan.aggregate) {
         return;
     }
-    VectorScanner(plan, out, count_records).run(data);
+    VectorScanner(plan, out, count_records, layout).run(data);
 }
 
 } // namespace vex::exec

@@ -109,6 +109,10 @@ jobs:
           if ($got -ne "vex $version") { throw "unexpected version: $got" }
           $rows = & $vex -o csv "SELECT COUNT(*) FROM 'tests/data/sample.jsonl'"
           if (($rows -join ',') -ne 'COUNT(*),5') { throw "unexpected query result: $rows" }
+          $rows = Get-Content tests/data/sample.jsonl | & $vex -o csv "SELECT COUNT(*) FROM '-'"
+          if (($rows -join ',') -ne 'COUNT(*),5') { throw "unexpected result from a pipe: $rows" }
+          $rows = & $vex -o csv "SELECT COUNT(*) FROM 'tests/data/sample.csv' WHERE service = 'auth'"
+          if (($rows -join ',') -ne 'COUNT(*),2') { throw "unexpected CSV result: $rows" }
 
   publish:
     needs: [check, linux, windows-test]

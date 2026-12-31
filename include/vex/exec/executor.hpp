@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vex/csv/csv.hpp"
 #include "vex/exec/aggregate.hpp"
 #include "vex/exec/group_table.hpp"
 #include "vex/exec/plan.hpp"
@@ -50,14 +51,29 @@ struct Partial {
 // Converts an extracted JSON value into a runtime value, unescaping into `scratch`.
 Value to_value(const json::RawValue& raw, std::string& scratch);
 
+// The value of a CSV field, unescaped into `scratch` if needed. An empty field is NULL,
+// "" is an empty string. A JSON number is a number, quoted or not, except where that
+// would garble an identifier: 007, integers of 2^64 and more, and forms like 12e4.
+Value csv_value(const csv::RawField& field, std::string& scratch);
+
+// How the records of one CSV file relate to a plan.
+struct CsvLayout {
+    char delimiter = ',';
+    std::size_t columns = 0;
+    std::vector<int> slot_column; // plan field slot -> column, -1 if the file lacks it
+};
+
 // Reads one field of a binary record; NaN becomes NULL.
 Value binary_value(const char* record, const BinaryField& field);
 
 // Scans `data` record by record with the reference (row-at-a-time) engine.
-void scan_rows(const Plan& plan, std::string_view data, Partial& out);
+// CSV sources need the `layout` of the file; `data` starts after the header.
+void scan_rows(const Plan& plan, std::string_view data, Partial& out,
+               const CsvLayout* layout = nullptr);
 
 // Same contract as scan_rows, with the batched (vectorized) engine.
-void scan_vector(const Plan& plan, std::string_view data, Partial& out, bool count_records = true);
+void scan_vector(const Plan& plan, std::string_view data, Partial& out, bool count_records = true,
+                 const CsvLayout* layout = nullptr);
 
 // Merges `from` into `into` (`from` covers input that comes after `into`).
 void merge_partial(const Plan& plan, Partial& into, Partial&& from);
@@ -80,6 +96,15 @@ struct Input {
     std::string_view data;
     std::string name; // for error messages
 };
+
+// The columns of CSV inputs for PlanOptions::columns: those of the first header, then
+// the ones that only later files have.
+std::vector<std::string> csv_columns(SourceFormat format, const std::vector<Input>& inputs);
+
+// The same for a stream of which `text` has arrived so far; false if the header is not
+// complete yet.
+bool csv_stream_columns(SourceFormat format, std::string_view text, bool at_end,
+                        std::vector<std::string>& out);
 
 // Runs a plan over the whole input. With several threads the input is split into
 // line-aligned chunks scanned in parallel; partial results are merged in input

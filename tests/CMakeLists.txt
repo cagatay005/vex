@@ -7,6 +7,7 @@ add_executable(vex_tests
   test_encoding.cpp
   test_file_pattern.cpp
   test_pipe.cpp
+  test_csv.cpp
   test_lexer.cpp
   test_parser.cpp
   test_json.cpp
@@ -63,6 +64,9 @@ set_tests_properties(cli_file_pattern PROPERTIES PASS_REGULAR_EXPRESSION "^COUNT
 add_test(NAME cli_file_pattern_no_match COMMAND vex "SELECT COUNT(*) FROM '${CMAKE_CURRENT_SOURCE_DIR}/data/*.nope'")
 set_tests_properties(cli_file_pattern_no_match PROPERTIES PASS_REGULAR_EXPRESSION "^vex: no files match")
 
+add_test(NAME cli_csv COMMAND vex -o csv "SELECT service, COUNT(*) AS n FROM '${CMAKE_CURRENT_SOURCE_DIR}/data/sample.csv' GROUP BY service")
+set_tests_properties(cli_csv PROPERTIES PASS_REGULAR_EXPRESSION "^service,n\nauth,2\nbilling,1\n$")
+
 if(NOT WIN32)
   add_test(NAME cli_stdin COMMAND sh -c "cat '${VEX_SAMPLE}' | $<TARGET_FILE:vex> -o csv \"SELECT COUNT(*) FROM '-' WHERE level = 'ERROR'\"")
   set_tests_properties(cli_stdin PROPERTIES PASS_REGULAR_EXPRESSION "^COUNT\\(\\*\\)\n2\n$")
@@ -70,6 +74,8 @@ if(NOT WIN32)
   # although the producer keeps the pipe open.
   add_test(NAME cli_stdin_live COMMAND sh -c "(cat '${VEX_SAMPLE}'; sleep 20 2>/dev/null &) | $<TARGET_FILE:vex> -o jsonl \"SELECT service FROM '-' LIMIT 1\"")
   set_tests_properties(cli_stdin_live PROPERTIES PASS_REGULAR_EXPRESSION "service" TIMEOUT 15)
+  add_test(NAME cli_csv_stdin COMMAND sh -c "cat '${CMAKE_CURRENT_SOURCE_DIR}/data/sample.csv' | $<TARGET_FILE:vex> -o jsonl \"SELECT * FROM '-' FORMAT csv WHERE msg CONTAINS ';'\"")
+  set_tests_properties(cli_csv_stdin PROPERTIES PASS_REGULAR_EXPRESSION "^{\"service\":\"auth\",\"level\":\"ERROR\",\"msg\":\"a;b\"}\n$")
   add_test(NAME cli_count_stdin COMMAND sh -c "cat '${VEX_SAMPLE}' | $<TARGET_FILE:vex> count -")
   set_tests_properties(cli_count_stdin PROPERTIES PASS_REGULAR_EXPRESSION "^5 -\n$")
 endif()

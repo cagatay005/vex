@@ -1,0 +1,5 @@
+service;level;msg
+auth;ERROR;"line one
+line two"
+billing;INFO;ok
+auth;ERROR;"a;b"

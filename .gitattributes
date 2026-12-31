@@ -3,3 +3,4 @@
 *.py text eol=lf
 *.jsonl text eol=lf
 tests/data/utf16.jsonl binary
+*.csv text eol=lf

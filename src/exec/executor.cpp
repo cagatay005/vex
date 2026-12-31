@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -188,55 +189,116 @@ unsigned thread_count(const ExecOptions& options, std::size_t bytes) {
     return threads;
 }
 
-// The records of each input: text without its byte order mark, binary as it is.
-std::vector<std::string_view> contents(const Plan& plan, const std::vector<Input>& inputs) {
-    std::vector<std::string_view> out;
+// A run of whole records; CSV pieces know the layout of their file.
+struct Piece {
+    std::string_view data;
+    std::shared_ptr<const CsvLayout> layout;
+};
+
+char forced_delimiter(SourceFormat format) noexcept {
+    return format == SourceFormat::Tsv ? '\t' : '\0'; // 0: detect it
+}
+
+std::shared_ptr<const CsvLayout> make_layout(const Plan& plan, const csv::Header& header) {
+    auto layout = std::make_shared<CsvLayout>();
+    layout->delimiter = header.delimiter;
+    layout->columns = header.columns.size();
+    for (const auto& name : plan.field_names) {
+        const auto it = std::find(header.columns.begin(), header.columns.end(), name);
+        layout->slot_column.push_back(
+            it == header.columns.end() ? -1 : static_cast<int>(it - header.columns.begin()));
+    }
+    return layout;
+}
+
+// The records of each input: text without its byte order mark, CSV without its header,
+// binary as it is.
+std::vector<Piece> contents(const Plan& plan, const std::vector<Input>& inputs) {
+    std::vector<Piece> out;
     out.reserve(inputs.size());
     for (const auto& input : inputs) {
-        out.push_back(plan.format == SourceFormat::Binary
-                          ? input.data
-                          : scan::text_content(input.data, input.name));
+        Piece piece{input.data, nullptr};
+        if (plan.format != SourceFormat::Binary) {
+            piece.data = scan::text_content(input.data, input.name);
+        }
+        if (is_csv(plan.format)) {
+            csv::Header header;
+            csv::read_header(piece.data, true, forced_delimiter(plan.format), header);
+            piece.data.remove_prefix(header.length);
+            piece.layout = make_layout(plan, header);
+        }
+        out.push_back(std::move(piece));
     }
     return out;
 }
 
-std::size_t total_size(const std::vector<std::string_view>& pieces) {
+std::size_t total_size(const std::vector<Piece>& pieces) {
     std::size_t bytes = 0;
     for (const auto& piece : pieces) {
-        bytes += piece.size();
+        bytes += piece.data.size();
     }
     return bytes;
 }
 
 // Cuts the inputs into about `parts` chunks of similar size, in input order. A chunk
 // never spans two inputs, so there is at least one per non-empty input.
-std::vector<std::string_view> make_chunks(const Plan& plan,
-                                          const std::vector<std::string_view>& pieces,
-                                          std::size_t parts) {
-    std::vector<std::string_view> chunks;
+std::vector<Piece> make_chunks(const Plan& plan, const std::vector<Piece>& pieces,
+                               std::size_t parts) {
+    std::vector<Piece> chunks;
     const std::size_t target = total_size(pieces) / std::max<std::size_t>(parts, 1) + 1;
     for (const auto& piece : pieces) {
-        const std::size_t share = (piece.size() + target - 1) / target;
+        const std::size_t share = (piece.data.size() + target - 1) / target;
         const auto cut = plan.format == SourceFormat::Binary
-                             ? split_records(piece, plan.schema.record_size, share)
-                             : split_lines(piece, share);
-        chunks.insert(chunks.end(), cut.begin(), cut.end());
+                             ? split_records(piece.data, plan.schema.record_size, share)
+                         : piece.layout != nullptr
+                             ? csv::split(piece.data, piece.layout->delimiter, share)
+                             : split_lines(piece.data, share);
+        for (const auto data : cut) {
+            chunks.push_back({data, piece.layout});
+        }
     }
     return chunks;
 }
 
-void scan_with(const Plan& plan, const ExecOptions& options, std::string_view data, Partial& out) {
+void scan_with(const Plan& plan, const ExecOptions& options, const Piece& piece, Partial& out) {
     if (options.engine == Engine::Vector) {
-        scan_vector(plan, data, out, options.count_records);
+        scan_vector(plan, piece.data, out, options.count_records, piece.layout.get());
     } else {
-        scan_rows(plan, data, out);
+        scan_rows(plan, piece.data, out, piece.layout.get());
     }
 }
 
-Partial scan_pieces(const Plan& plan, const std::vector<std::string_view>& pieces,
+Partial scan_pieces(const Plan& plan, const std::vector<Piece>& pieces,
                     const ExecOptions& options);
 
 } // namespace
+
+std::vector<std::string> csv_columns(SourceFormat format, const std::vector<Input>& inputs) {
+    std::vector<std::string> columns;
+    for (const auto& input : inputs) {
+        csv::Header header;
+        csv::read_header(scan::text_content(input.data, input.name), true, forced_delimiter(format),
+                         header);
+        for (auto& name : header.columns) {
+            if (std::find(columns.begin(), columns.end(), name) == columns.end()) {
+                columns.push_back(std::move(name));
+            }
+        }
+    }
+    return columns;
+}
+
+bool csv_stream_columns(SourceFormat format, std::string_view text, bool at_end,
+                        std::vector<std::string>& out) {
+    csv::Header header;
+    if ((text.size() < 3 && !at_end) ||
+        !csv::read_header(scan::text_content(text, "standard input"), at_end,
+                          forced_delimiter(format), header)) {
+        return false;
+    }
+    out = std::move(header.columns);
+    return true;
+}
 
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats) {
@@ -252,7 +314,7 @@ ResultTable execute(const Plan& plan, const std::vector<Input>& inputs, const Ex
 
 namespace {
 
-Partial scan_pieces(const Plan& plan, const std::vector<std::string_view>& pieces,
+Partial scan_pieces(const Plan& plan, const std::vector<Piece>& pieces,
                     const ExecOptions& options) {
     const unsigned threads = thread_count(options, total_size(pieces));
 
@@ -262,7 +324,7 @@ Partial scan_pieces(const Plan& plan, const std::vector<std::string_view>& piece
     } else {
         // More chunks than threads, so a slow chunk does not hold everyone up.
         const std::size_t parts = std::size_t{threads} * 4;
-        const std::vector<std::string_view> chunks = make_chunks(plan, pieces, parts);
+        const std::vector<Piece> chunks = make_chunks(plan, pieces, parts);
         std::vector<Partial> partials(chunks.size());
         std::atomic<std::size_t> next{0};
         std::exception_ptr error;
@@ -323,7 +385,7 @@ void add_stats(ExecStats& into, const ExecStats& from) {
     into.matched += from.matched;
 }
 
-void stream_pieces(const Plan& plan, const std::vector<std::string_view>& pieces,
+void stream_pieces(const Plan& plan, const std::vector<Piece>& pieces,
                    const ExecOptions& options, ExecStats& stats, const RowSink& sink);
 
 } // namespace
@@ -340,7 +402,7 @@ void execute_stream(const Plan& plan, const std::vector<Input>& inputs, const Ex
 
 namespace {
 
-void stream_pieces(const Plan& plan, const std::vector<std::string_view>& pieces,
+void stream_pieces(const Plan& plan, const std::vector<Piece>& pieces,
                    const ExecOptions& options, ExecStats& stats, const RowSink& sink) {
     stats = ExecStats{};
     const std::size_t bytes = total_size(pieces);
@@ -348,7 +410,7 @@ void stream_pieces(const Plan& plan, const std::vector<std::string_view>& pieces
     // Bounded chunks keep the rows held in memory bounded too.
     const std::size_t parts = std::max<std::size_t>(std::size_t{threads} * 4,
                                                     bytes / kStreamChunkBytes + 1);
-    const std::vector<std::string_view> chunks = make_chunks(plan, pieces, parts);
+    const std::vector<Piece> chunks = make_chunks(plan, pieces, parts);
     std::uint64_t emitted = 0;
 
     // Hands the rows of chunk `p` to the sink; false once LIMIT is reached or the
@@ -370,7 +432,7 @@ void stream_pieces(const Plan& plan, const std::vector<std::string_view>& pieces
     };
 
     if (threads <= 1) {
-        for (const auto chunk : chunks) {
+        for (const auto& chunk : chunks) {
             Partial p;
             scan_with(plan, options, chunk, p);
             if (!emit(p)) {
@@ -472,25 +534,18 @@ public:
     PipeBlocks(const Plan& plan, const ByteSource& source) : plan_(plan), source_(source) {}
 
     // The next block, valid until the next call; false at the end of the input.
-    bool next(std::string_view& block) {
+    bool next(Piece& block) {
         buffer_.erase(0, used_);
         searched_ -= std::min(searched_, used_);
         used_ = 0;
         while (!finished_) {
             finished_ = !source_(buffer_);
-            if (!started_) {
-                if (buffer_.size() < 3 && !finished_) {
-                    continue; // too short to rule out a byte order mark
-                }
-                started_ = true;
-                if (plan_.format != SourceFormat::Binary) {
-                    const auto text = scan::text_content(buffer_, "standard input");
-                    buffer_.erase(0, buffer_.size() - text.size());
-                }
+            if (!started_ && !start()) {
+                continue;
             }
             used_ = finished_ ? buffer_.size() : complete();
             if (used_ > 0) {
-                block = std::string_view(buffer_).substr(0, used_);
+                block = Piece{std::string_view(buffer_).substr(0, used_), layout_};
                 return true;
             }
         }
@@ -498,8 +553,32 @@ public:
     }
 
 private:
+    // Drops what comes before the first record; false if more input is needed for that.
+    bool start() {
+        if (buffer_.size() < 3 && !finished_) {
+            return false; // too short to rule out a byte order mark
+        }
+        if (plan_.format != SourceFormat::Binary) {
+            std::string_view text = scan::text_content(buffer_, "standard input");
+            if (is_csv(plan_.format)) {
+                csv::Header header;
+                if (!csv::read_header(text, finished_, forced_delimiter(plan_.format), header)) {
+                    return false;
+                }
+                layout_ = make_layout(plan_, header);
+                text.remove_prefix(header.length);
+            }
+            buffer_.erase(0, buffer_.size() - text.size());
+        }
+        started_ = true;
+        return true;
+    }
+
     // Length of the complete records at the start of the buffer.
     std::size_t complete() {
+        if (layout_ != nullptr) {
+            return csv::complete_length(buffer_, layout_->delimiter);
+        }
         if (plan_.format == SourceFormat::Binary) {
             return buffer_.size() / plan_.schema.record_size * plan_.schema.record_size;
         }
@@ -512,6 +591,7 @@ private:
 
     const Plan& plan_;
     const ByteSource& source_;
+    std::shared_ptr<const CsvLayout> layout_;
     std::string buffer_;
     std::size_t used_ = 0;     // bytes of the block returned last
     std::size_t searched_ = 0; // bytes known to hold no newline after the last block
@@ -525,7 +605,7 @@ ResultTable execute_pipe(const Plan& plan, const ByteSource& source, const ExecO
                          ExecStats& stats) {
     PipeBlocks blocks(plan, source);
     Partial total;
-    std::string_view block;
+    Piece block;
     while (blocks.next(block)) {
         merge_partial(plan, total, scan_pieces(plan, {block}, options));
     }
@@ -540,7 +620,7 @@ void execute_pipe_stream(const Plan& plan, const ByteSource& source, const ExecO
     std::uint64_t emitted = 0;
     bool more = !plan.limit || *plan.limit > 0;
     PipeBlocks blocks(plan, source);
-    std::string_view block;
+    Piece block;
     while (more && blocks.next(block)) {
         ExecStats block_stats;
         stream_pieces(plan, {block}, options, block_stats, [&](std::vector<Cell>&& row) {

@@ -34,6 +34,7 @@ struct LineFilter {
 //   field = 'text'      (text that is not a number)
 //   field =~ / LIKE / CONTAINS with a required literal that is not number-like
 //   _line / line with any of the above
+// Values of CSV columns need no escape rule and give `in_line` literals.
 LineFilter make_line_filter(const Plan& plan);
 
 std::string describe(const LineFilter& filter);
