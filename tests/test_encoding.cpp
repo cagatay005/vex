@@ -60,3 +60,19 @@ TEST_CASE("encoding: a binary schema file may start with a UTF-8 BOM") {
     CHECK_EQ(schema.fields.size(), std::size_t{2});
     CHECK_EQ(schema.fields[0].name, std::string("ts"));
 }
+
+TEST_CASE("encoding: UTF-16 input is an error, not an empty result") {
+    using namespace std::string_view_literals;
+    const std::string le("\xFF\xFE{\0}\0\n\0"sv);
+    const std::string be("\xFE\xFF\0{\0}\0\n"sv);
+    for (const auto& data : {le, be}) {
+        for (const auto engine : {Engine::Row, Engine::Vector}) {
+            CHECK_THROWS(run_csv("SELECT COUNT(*) FROM 'x.jsonl'", data, engine, 2));
+            CHECK_THROWS(run_csv("SELECT COUNT(*) FROM 'x.log'", data, engine));
+            CHECK_THROWS(run_stream_csv("SELECT n FROM 'x.jsonl'", data, engine, 2));
+        }
+        CHECK_THROWS(vex::exec::parse_schema(data));
+    }
+    // One byte of a mark is not a mark.
+    CHECK_EQ(run_csv("SELECT COUNT(*) FROM 'x.log'", "\xFF"), std::string("COUNT(*)\n1\n"));
+}

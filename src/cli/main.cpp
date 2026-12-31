@@ -4,6 +4,7 @@
 #include "vex/io/mapped_file.hpp"
 #include "vex/query/error.hpp"
 #include "vex/query/parser.hpp"
+#include "vex/scan/encoding.hpp"
 #include "vex/scan/lines.hpp"
 #include "vex/simd/newline.hpp"
 #include "vex/util/platform.hpp"
@@ -161,7 +162,7 @@ int run_count(const Options& o) {
     for (const auto& path : o.positional) {
         try {
             const auto file = vex::io::MappedFile::open(path);
-            const std::size_t lines = vex::scan::count_lines(file.view());
+            const std::size_t lines = vex::scan::count_lines(vex::scan::text_content(file.view(), path));
             check_unchanged(file, path);
             total_lines += lines;
             total_bytes += file.size();

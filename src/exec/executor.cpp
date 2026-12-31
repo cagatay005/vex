@@ -186,7 +186,7 @@ unsigned thread_count(const ExecOptions& options, std::size_t bytes) {
 
 // The records of the input: text formats without a byte order mark, binary as it is.
 std::string_view source_content(const Plan& plan, std::string_view data) {
-    return plan.format == SourceFormat::Binary ? data : scan::skip_utf8_bom(data);
+    return plan.format == SourceFormat::Binary ? data : scan::text_content(data, plan.source);
 }
 
 void scan_with(const Plan& plan, const ExecOptions& options, std::string_view data, Partial& out) {

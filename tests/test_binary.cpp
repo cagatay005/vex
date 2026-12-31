@@ -178,3 +178,16 @@ TEST_CASE("binary: planner errors") {
     CHECK_EQ(offset_of(fx.query("_line FROM")), std::size_t{7});
     CHECK(offset_of("SELECT a FROM '" + vex::test::temp_dir() + "/vex_no_such_file.bin'") == 0);
 }
+
+TEST_CASE("binary: data that begins like a byte order mark is left alone") {
+    for (const std::string& bytes : {std::string("\xEF\xBB\xBF\x01"), std::string("\xFF\xFE\x02\x03")}) {
+        vex::test::TempFile data(bytes);
+        vex::test::TempFile schema("a u16\n");
+        const std::string query = "SELECT COUNT(*), MAX(a) FROM '" + data.path() +
+                                  "' FORMAT binary SCHEMA '" + schema.path() + "'";
+        const std::string max = bytes[0] == '\xEF' ? "48111" : "65279";
+        for (const auto engine : {Engine::Row, Engine::Vector}) {
+            CHECK_EQ(run_file(query, engine, 1), "COUNT(*),MAX(a)\n2," + max + "\n");
+        }
+    }
+}

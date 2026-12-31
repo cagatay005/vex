@@ -42,6 +42,10 @@ How JSON values are converted: number → number, string → string (escapes dec
 `\u00e7` included), `true/false` → boolean, `null` and missing fields → NULL, objects
 and arrays → their raw JSON text.
 
+Text files are read as UTF-8. A UTF-8 byte order mark at the start of the file is
+skipped. A file that starts with a UTF-16 mark (what `>` writes in PowerShell 5.1) is
+rejected with an error instead of giving an empty result.
+
 ## Operators (by precedence, lowest first)
 
 | operator | description |

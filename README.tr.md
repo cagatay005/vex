@@ -222,6 +222,9 @@ Aynı test paketi gerçek bir Windows 11 makinesinde de çalıştırıldı:
 - Girdi bir dosya olmalı; stdin ve boru (pipe) desteklenmiyor (`mmap` gerekir). Dosya
   okunurken kısaltılırsa (log rotation), vex çökmez ve eksik sonucu tammış gibi yazmaz;
   hata mesajıyla, 1 koduyla durur.
+- Metin UTF-8 olmalı (BOM'lu ya da BOM'suz). PowerShell 5.1'de `>` ile yazılanlar gibi
+  UTF-16 dosyalar hata mesajıyla reddedilir; dönüştürmek için
+  `Get-Content in.jsonl | Set-Content -Encoding UTF8 out.jsonl`.
 - İfadelerde parantez, `NOT` ve eksi işareti en fazla 64 seviye iç içe olabilir, ağaç
   derinliği en fazla 256'dır; `AND`/`OR` zincirleri istenen uzunlukta olabilir. Regex
   grupları en fazla 64 seviye iç içe olabilir.

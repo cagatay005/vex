@@ -222,6 +222,9 @@ The same test suite was also run on a real Windows 11 machine:
 - Input must be a file; stdin and pipes are not supported (`mmap` is required). If the
   file is truncated while vex reads it (log rotation), vex stops with an error and exit
   code 1 instead of crashing or printing an incomplete result as if it were complete.
+- Text must be UTF-8 (with or without a byte order mark). UTF-16 files, such as those
+  written by `>` in PowerShell 5.1, are rejected with an error; convert them with
+  `Get-Content in.jsonl | Set-Content -Encoding UTF8 out.jsonl`.
 - Expressions may nest parentheses, `NOT` and unary minus up to 64 levels and be at most
   256 levels deep; `AND`/`OR` chains of any length are fine. Regex groups nest up to 64
   levels.

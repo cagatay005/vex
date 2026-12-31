@@ -45,6 +45,10 @@ JSON değerlerinin dönüşümü: sayı → sayı, metin → metin (kaçışlar 
 dahil), `true/false` → mantıksal, `null` ve olmayan alan → NULL, nesne ve dizi → ham
 JSON metni.
 
+Metin dosyaları UTF-8 olarak okunur. Dosyanın başındaki UTF-8 bayt sırası işareti (BOM)
+atlanır. UTF-16 işaretiyle başlayan dosyalar (PowerShell 5.1'de `>` böyle yazar) boş sonuç
+vermek yerine hata mesajıyla reddedilir.
+
 ## Operatörler (öncelik sırası, düşükten yükseğe)
 
 | operatör | açıklama |

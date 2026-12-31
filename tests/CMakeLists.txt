@@ -49,6 +49,12 @@ set_tests_properties(cli_explain_jit PROPERTIES PASS_REGULAR_EXPRESSION "jit\\("
 add_test(NAME cli_missing_file COMMAND vex "SELECT COUNT(*) FROM '/nonexistent/x.jsonl'")
 set_tests_properties(cli_missing_file PROPERTIES WILL_FAIL TRUE)
 
+add_test(NAME cli_utf16_error COMMAND vex -o csv "SELECT COUNT(*) FROM '${CMAKE_CURRENT_SOURCE_DIR}/data/utf16.jsonl'")
+set_tests_properties(cli_utf16_error PROPERTIES PASS_REGULAR_EXPRESSION "^vex: .*is UTF-16 text")
+
+add_test(NAME cli_count_utf16_error COMMAND vex count ${CMAKE_CURRENT_SOURCE_DIR}/data/utf16.jsonl)
+set_tests_properties(cli_count_utf16_error PROPERTIES PASS_REGULAR_EXPRESSION "^vex: .*is UTF-16 text")
+
 # A full disk must not end in exit code 0 with a truncated result.
 if(EXISTS /dev/full)
   add_test(NAME cli_write_error COMMAND sh -c "$<TARGET_FILE:vex> -o csv \"SELECT * FROM '${VEX_SAMPLE}'\" > /dev/full")

@@ -77,6 +77,9 @@ std::size_t field_width(BinaryField::Kind kind) noexcept {
 }
 
 BinarySchema parse_schema(std::string_view text) {
+    if (scan::has_utf16_bom(text)) {
+        throw SchemaError("schema is UTF-16 text; save it as UTF-8");
+    }
     BinarySchema schema;
     std::size_t offset = 0;
     std::size_t declared_size = 0;
