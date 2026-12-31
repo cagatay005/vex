@@ -4,6 +4,16 @@ All notable changes to vex are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-31
+
+### Fixed
+- A UTF-8 byte order mark at the start of a file, which PowerShell 5.1 and some editors
+  add, made the first JSONL record malformed, so it was missing from the result. The
+  mark is now skipped, in data files and in binary schema files.
+- UTF-16 text, which `>` writes in PowerShell 5.1, gave an empty result with exit code 0
+  and a wrong line count in `vex count`. It is now an error with exit code 1 that says
+  how to convert the file.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added
@@ -58,4 +68,5 @@ First release.
 - Output as a table, CSV, JSON or JSONL; `vex explain`, `vex count` and `--stats`.
 - Linux and Windows (MSVC and MinGW) builds with CI, sanitizers and differential tests.
 
+[1.1.1]: https://github.com/cagatay005/vex/releases/tag/v1.1.1
 [1.1.0]: https://github.com/cagatay005/vex/releases/tag/v1.1.0
