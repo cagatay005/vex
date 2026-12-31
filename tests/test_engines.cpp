@@ -103,7 +103,7 @@ std::string random_operand(std::mt19937& rng) {
 }
 
 std::string random_condition(std::mt19937& rng, int depth) {
-    const int pick = static_cast<int>(rng() % (depth > 2 ? 6 : 10));
+    const int pick = static_cast<int>(rng() % (depth > 2 ? 8 : 12));
     const char* ops[] = {"=", "!=", "<", "<=", ">", ">="};
     switch (pick) {
     case 0:
@@ -118,11 +118,22 @@ std::string random_condition(std::mt19937& rng, int depth) {
     }
     case 5:
         return std::string(fields[rng() % 5]) + (rng() % 2 ? " IS NULL" : " IS NOT NULL");
-    case 6:
-        return "(" + random_condition(rng, depth + 1) + " AND " + random_condition(rng, depth + 1) + ")";
+    case 6: {
+        std::string list = random_operand(rng);
+        for (unsigned i = rng() % 5; i > 0; --i) {
+            list += ", " + (rng() % 9 == 0 ? std::string("NULL") : random_operand(rng));
+        }
+        return random_operand(rng) + (rng() % 3 == 0 ? " NOT IN (" : " IN (") + list + ")";
+    }
     case 7:
-        return "(" + random_condition(rng, depth + 1) + " OR " + random_condition(rng, depth + 1) + ")";
+        return std::string(fields[rng() % 5]) + (rng() % 3 == 0 ? " * 1" : "") +
+               (rng() % 3 == 0 ? " NOT BETWEEN " : " BETWEEN ") + random_operand(rng) + " AND " +
+               random_operand(rng);
     case 8:
+        return "(" + random_condition(rng, depth + 1) + " AND " + random_condition(rng, depth + 1) + ")";
+    case 9:
+        return "(" + random_condition(rng, depth + 1) + " OR " + random_condition(rng, depth + 1) + ")";
+    case 10:
         return "NOT " + random_condition(rng, depth + 1);
     default: {
         const char* tails[] = {" LIKE '%a%'", " CONTAINS 'ERR'", " CONTAINS 'ph'", " LIKE 'ERR%out'",
@@ -312,6 +323,49 @@ TEST_CASE("engines: ORDER BY with LIMIT keeps few rows in memory") {
     vex::exec::scan_vector(plan, data, partial);
     CHECK(partial.rows.size() < 2000);
     CHECK_EQ(partial.stats.matched, std::uint64_t{50000});
+}
+
+TEST_CASE("engines: IN and BETWEEN equal their long forms") {
+    using vex::exec::Engine;
+    std::mt19937 rng(2024);
+    const std::string data = make_random_jsonl(rng, 1200);
+    for (int round = 0; round < 400; ++round) {
+        const std::string value = random_operand(rng);
+        std::vector<std::string> items;
+        for (unsigned i = rng() % 6 + 1; i > 0; --i) {
+            items.push_back(rng() % 8 == 0 ? "NULL" : random_operand(rng));
+        }
+        std::string list;
+        std::string chain;
+        for (const auto& item : items) {
+            list += (list.empty() ? "" : ", ") + item;
+            chain += (chain.empty() ? "" : " OR ") + value + " = " + item;
+        }
+        const std::string lo = random_operand(rng);
+        const std::string hi = random_operand(rng);
+        const std::string pairs[][2] = {
+            {value + " IN (" + list + ")", chain},
+            {value + " NOT IN (" + list + ")", "NOT (" + chain + ")"},
+            {value + " BETWEEN " + lo + " AND " + hi,
+             value + " >= " + lo + " AND " + value + " <= " + hi},
+            {value + " NOT BETWEEN " + lo + " AND " + hi,
+             "NOT (" + value + " >= " + lo + " AND " + value + " <= " + hi + ")"}};
+        for (const auto& pair : pairs) {
+            for (const Engine engine : {Engine::Row, Engine::Vector}) {
+                // Selecting the condition itself also tells FALSE from NULL.
+                const std::string got = vex::test::run_csv(
+                    "SELECT (" + pair[0] + ") AS c FROM 'd.jsonl' WHERE (" + pair[0] + ") OR b > 500",
+                    data, engine);
+                const std::string want = vex::test::run_csv(
+                    "SELECT (" + pair[1] + ") AS c FROM 'd.jsonl' WHERE (" + pair[1] + ") OR b > 500",
+                    data, Engine::Row);
+                if (got != want) {
+                    CHECK_EQ(pair[0], std::string("(differs from ") + pair[1] + ")");
+                    return;
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("engines: split_lines makes line-aligned, covering chunks") {

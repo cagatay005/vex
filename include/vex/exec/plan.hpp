@@ -42,7 +42,26 @@ enum class Op : std::uint8_t {
     Match,    // pattern: regex
     NotMatch, // pattern: regex
     Like,     // pattern: anchored regex
+    In,       // a IN (...): `set` when every candidate is a literal, else `list`
+    Between,  // a BETWEEN list[0] AND list[1]
     Contains, // pattern set when the needle is a literal, else b is evaluated
+};
+
+// The literals of an IN list, split by how they compare (see vex::exec::compare) and
+// sorted, so that testing a value takes a few binary searches however long the list is.
+struct InSet {
+    std::vector<Num> numbers;         // number literals: equal numbers and numeric strings
+    std::vector<Num> numeric_strings; // values of string literals like '500': equal numbers
+    std::vector<std::string> strings; // every string literal: equal strings
+    bool has_true = false;
+    bool has_false = false;
+    bool has_null = false; // makes "not found" unknown
+    std::size_t size = 0;  // literals in the list, for explain
+
+    void add(const Value& literal);
+    void finish(); // sorts; call once after the last add
+    // Same result as value = l1 OR value = l2 OR ...
+    Truth contains(const Value& value) const noexcept;
 };
 
 struct Node {
@@ -52,6 +71,8 @@ struct Node {
     std::unique_ptr<Node> a;
     std::unique_ptr<Node> b;
     std::shared_ptr<const Pattern> pattern;
+    std::vector<std::unique_ptr<Node>> list;
+    std::shared_ptr<const InSet> set;
 };
 using NodePtr = std::unique_ptr<Node>;
 

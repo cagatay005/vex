@@ -43,6 +43,31 @@ TEST_CASE("parser: string operators and null checks") {
     CHECK_EQ(roundtrip_expr("user is null"), std::string("(user IS NULL)"));
 }
 
+TEST_CASE("parser: IN and BETWEEN") {
+    CHECK_EQ(roundtrip_expr("a in (1, 'x', -2)"), std::string("(a IN (1, 'x', -2))"));
+    CHECK_EQ(roundtrip_expr("a + 1 NOT IN (b)"), std::string("(NOT ((a + 1) IN (b)))"));
+    CHECK_EQ(roundtrip_expr("a BETWEEN 1 AND 2 AND b"), std::string("((a BETWEEN 1 AND 2) AND b)"));
+    CHECK_EQ(roundtrip_expr("NOT a between b + 1 and c * 2 or d"),
+             std::string("((NOT (a BETWEEN (b + 1) AND (c * 2))) OR d)"));
+    CHECK_EQ(roundtrip_expr("a NOT BETWEEN 1 AND 2"), std::string("(NOT (a BETWEEN 1 AND 2))"));
+    for (const char* text : {"a IN (1, 2)", "a NOT IN ('x')", "a BETWEEN 1 AND 2"}) {
+        CHECK_EQ(roundtrip_expr(roundtrip_expr(text)), roundtrip_expr(text));
+        CHECK_EQ(to_string(*clone(*parse_expression(text))), roundtrip_expr(text));
+    }
+    // Not reserved words: data with such keys (bytes in / out) still works.
+    CHECK_EQ(roundtrip_expr("in > 5 AND between = 1"), std::string("((in > 5) AND (between = 1))"));
+    CHECK_EQ(roundtrip_expr("in IN (in)"), std::string("(in IN (in))"));
+    CHECK_EQ(error_offset("SELECT a FROM 'x' WHERE a IN ()"), std::size_t{30});
+    CHECK_EQ(error_offset("SELECT a FROM 'x' WHERE a IN 5"), std::size_t{29});
+    CHECK_EQ(error_offset("SELECT a FROM 'x' WHERE a BETWEEN 1"), std::size_t{35});
+    // Nested BETWEEN must not double the work with every level.
+    std::string nested = "a";
+    for (int i = 0; i < 40; ++i) {
+        nested = "(" + nested + " BETWEEN 0 AND 1)";
+    }
+    CHECK(parse("SELECT a FROM 'x' WHERE " + nested).where != nullptr);
+}
+
 TEST_CASE("parser: field paths and aggregates") {
     auto e = parse_expression("http.request.status");
     CHECK(e->kind == ExprKind::Field);

@@ -178,6 +178,9 @@ void collect_slots(const Node& n, std::vector<char>& used) {
     if (n.b) {
         collect_slots(*n.b, used);
     }
+    for (const auto& item : n.list) {
+        collect_slots(*item, used);
+    }
 }
 
 class VectorScanner {

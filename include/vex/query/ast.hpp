@@ -9,7 +9,7 @@
 
 namespace vex::query {
 
-enum class ExprKind { Literal, Field, Unary, Binary, Aggregate };
+enum class ExprKind { Literal, Field, Unary, Binary, Aggregate, In, Between };
 
 enum class LiteralKind { Null, Bool, Number, String };
 
@@ -57,8 +57,11 @@ struct Expr {
 
     UnaryOp unary_op = UnaryOp::Not; // Unary
     BinaryOp binary_op = BinaryOp::Eq; // Binary
-    ExprPtr lhs; // Unary operand, Binary left, Aggregate argument (null for COUNT(*))
+    // Unary operand, Binary left, Aggregate argument (null for COUNT(*)), the value
+    // tested by In and Between
+    ExprPtr lhs;
     ExprPtr rhs; // Binary right
+    std::vector<ExprPtr> list; // In: the candidates; Between: {low, high}
 
     AggregateFunc func = AggregateFunc::Count; // Aggregate
 
@@ -96,6 +99,8 @@ ExprPtr make_string(std::string text, std::size_t offset = 0);
 ExprPtr make_field(std::vector<std::string> path, std::size_t offset = 0);
 ExprPtr make_unary(UnaryOp op, ExprPtr operand, std::size_t offset = 0);
 ExprPtr make_binary(BinaryOp op, ExprPtr lhs, ExprPtr rhs, std::size_t offset = 0);
+ExprPtr make_in(ExprPtr value, std::vector<ExprPtr> candidates, std::size_t offset = 0);
+ExprPtr make_between(ExprPtr value, ExprPtr low, ExprPtr high, std::size_t offset = 0);
 ExprPtr make_aggregate(AggregateFunc func, ExprPtr arg, std::size_t offset = 0);
 
 ExprPtr clone(const Expr& expr);

@@ -206,6 +206,15 @@ private:
         const std::size_t at = t.offset;
 
         BinaryOp op;
+        const bool negated_list =
+            peek_keyword("NOT") && (peek_word("IN", 1) || peek_word("BETWEEN", 1));
+        if (negated_list || peek_word("IN") || peek_word("BETWEEN")) {
+            if (negated_list) {
+                advance();
+            }
+            ExprPtr e = peek_word("IN") ? in_list(std::move(lhs)) : between(std::move(lhs));
+            return negated_list ? unary_node(UnaryOp::Not, std::move(e), at) : std::move(e);
+        }
         switch (t.kind) {
         case TokenKind::Eq:
             op = BinaryOp::Eq;
@@ -260,6 +269,25 @@ private:
         }
         advance();
         return binary_node(op, std::move(lhs), additive(), at);
+    }
+
+    ExprPtr in_list(ExprPtr value) {
+        const std::size_t at = advance().offset;
+        expect(TokenKind::LParen, "'(' after IN");
+        std::vector<ExprPtr> candidates;
+        do {
+            candidates.push_back(expression());
+        } while (accept(TokenKind::Comma));
+        expect(TokenKind::RParen, "',' or ')'");
+        return limit_depth(make_in(std::move(value), std::move(candidates), at));
+    }
+
+    ExprPtr between(ExprPtr value) {
+        const std::size_t at = advance().offset;
+        ExprPtr low = additive();
+        expect_keyword("AND");
+        ExprPtr high = additive();
+        return limit_depth(make_between(std::move(value), std::move(low), std::move(high), at));
     }
 
     ExprPtr additive() {
@@ -403,6 +431,11 @@ private:
 
     bool peek_keyword(std::string_view word) const {
         return peek().kind == TokenKind::Keyword && peek().text == word;
+    }
+
+    // Words that are not reserved, so that fields may have these names.
+    bool peek_word(std::string_view word, std::size_t ahead = 0) const {
+        return peek(ahead).kind == TokenKind::Identifier && iequals(peek(ahead).text, word);
     }
 
     bool accept_keyword(std::string_view word) {

@@ -121,6 +121,11 @@ const Expr* find_aggregate(const Expr& e) {
             return found;
         }
     }
+    for (const auto& item : e.list) {
+        if (const Expr* found = find_aggregate(*item)) {
+            return found;
+        }
+    }
     return e.rhs ? find_aggregate(*e.rhs) : nullptr;
 }
 
@@ -342,8 +347,58 @@ private:
         }
         case ExprKind::Binary:
             return binary_node(e, post);
+        case ExprKind::In:
+            return in_node(e, post);
+        case ExprKind::Between:
+            return between_node(e, post);
         }
         throw QueryError("unsupported expression", e.offset);
+    }
+
+    static NodePtr pair_node(Op op, NodePtr a, NodePtr b) {
+        auto n = make_node(op);
+        n->a = std::move(a);
+        n->b = std::move(b);
+        return n;
+    }
+
+    NodePtr in_node(const Expr& e, bool post) {
+        if (e.list.size() == 1) { // plain equality can use the line prefilter
+            return pair_node(Op::Eq, compile(*e.lhs, post), compile(*e.list[0], post));
+        }
+        auto n = make_node(Op::In);
+        n->a = compile(*e.lhs, post);
+        const bool literals = std::all_of(e.list.begin(), e.list.end(), [](const auto& item) {
+            return item->kind == ExprKind::Literal;
+        });
+        if (!literals) {
+            for (const auto& item : e.list) {
+                n->list.push_back(compile(*item, post));
+            }
+            return n;
+        }
+        auto set = std::make_shared<InSet>();
+        for (const auto& item : e.list) {
+            set->add(literal_node(item->literal)->literal.view());
+        }
+        set->finish();
+        n->set = std::move(set);
+        return n;
+    }
+
+    NodePtr between_node(const Expr& e, bool post) {
+        if (e.lhs->kind == ExprKind::Field) { // two comparisons can use the AVX2 kernels
+            return pair_node(
+                Op::And, pair_node(Op::Ge, compile(*e.lhs, post), compile(*e.list[0], post)),
+                pair_node(Op::Le, compile(*e.lhs, post), compile(*e.list[1], post)));
+        }
+        // Anything larger is evaluated once: duplicating it would double the plan
+        // with every level of nesting.
+        auto n = make_node(Op::Between);
+        n->a = compile(*e.lhs, post);
+        n->list.push_back(compile(*e.list[0], post));
+        n->list.push_back(compile(*e.list[1], post));
+        return n;
     }
 
     NodePtr binary_node(const Expr& e, bool post) {
@@ -473,6 +528,19 @@ std::string to_string(const Node& n) {
         return "(" + to_string(*n.a) + " IS NULL)";
     case Op::IsNotNull:
         return "(" + to_string(*n.a) + " IS NOT NULL)";
+    case Op::In: {
+        std::string out = "(" + to_string(*n.a) + " IN ";
+        if (n.set) {
+            return out + "[" + std::to_string(n.set->size) + " literals])";
+        }
+        for (std::size_t i = 0; i < n.list.size(); ++i) {
+            out += (i > 0 ? ", " : "(") + to_string(*n.list[i]);
+        }
+        return out + "))";
+    }
+    case Op::Between:
+        return "(" + to_string(*n.a) + " BETWEEN " + to_string(*n.list[0]) + " AND " +
+               to_string(*n.list[1]) + ")";
     default:
         break;
     }
@@ -487,6 +555,9 @@ void walk(const Node& node, void (*fn)(const Node&, void*), void* user) {
     }
     if (node.b) {
         walk(*node.b, fn, user);
+    }
+    for (const auto& item : node.list) {
+        walk(*item, fn, user);
     }
 }
 

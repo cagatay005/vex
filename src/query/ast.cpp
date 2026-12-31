@@ -69,6 +69,35 @@ ExprPtr make_binary(BinaryOp op, ExprPtr lhs, ExprPtr rhs, std::size_t offset) {
     return e;
 }
 
+namespace {
+
+ExprPtr make_list_expr(ExprKind kind, ExprPtr value, std::vector<ExprPtr> list, std::size_t offset) {
+    auto e = std::make_unique<Expr>();
+    e->kind = kind;
+    e->lhs = std::move(value);
+    e->list = std::move(list);
+    e->offset = offset;
+    e->depth = e->lhs->depth;
+    for (const auto& item : e->list) {
+        e->depth = std::max(e->depth, item->depth);
+    }
+    ++e->depth;
+    return e;
+}
+
+} // namespace
+
+ExprPtr make_in(ExprPtr value, std::vector<ExprPtr> candidates, std::size_t offset) {
+    return make_list_expr(ExprKind::In, std::move(value), std::move(candidates), offset);
+}
+
+ExprPtr make_between(ExprPtr value, ExprPtr low, ExprPtr high, std::size_t offset) {
+    std::vector<ExprPtr> bounds;
+    bounds.push_back(std::move(low));
+    bounds.push_back(std::move(high));
+    return make_list_expr(ExprKind::Between, std::move(value), std::move(bounds), offset);
+}
+
 ExprPtr make_aggregate(AggregateFunc func, ExprPtr arg, std::size_t offset) {
     auto e = std::make_unique<Expr>();
     e->kind = ExprKind::Aggregate;
@@ -94,6 +123,9 @@ ExprPtr clone(const Expr& expr) {
     }
     if (expr.rhs) {
         e->rhs = clone(*expr.rhs);
+    }
+    for (const auto& item : expr.list) {
+        e->list.push_back(clone(*item));
     }
     return e;
 }
@@ -236,6 +268,16 @@ std::string to_string(const Expr& expr) {
     case ExprKind::Aggregate:
         return std::string(aggregate_name(expr.func)) + "(" +
                (expr.lhs ? to_string(*expr.lhs) : std::string("*")) + ")";
+    case ExprKind::In: {
+        std::string out = "(" + to_string(*expr.lhs) + " IN (";
+        for (std::size_t i = 0; i < expr.list.size(); ++i) {
+            out += (i > 0 ? ", " : "") + to_string(*expr.list[i]);
+        }
+        return out + "))";
+    }
+    case ExprKind::Between:
+        return "(" + to_string(*expr.lhs) + " BETWEEN " + to_string(*expr.list[0]) + " AND " +
+               to_string(*expr.list[1]) + ")";
     }
     return "?";
 }
@@ -246,7 +288,9 @@ std::string display_name(const SelectItem& item) {
     }
     std::string text = to_string(*item.expr);
     // Drop the outermost parentheses of a binary expression for readability.
-    if (item.expr->kind == ExprKind::Binary && text.size() >= 2) {
+    const ExprKind kind = item.expr->kind;
+    if ((kind == ExprKind::Binary || kind == ExprKind::In || kind == ExprKind::Between) &&
+        text.size() >= 2) {
         text = text.substr(1, text.size() - 2);
     }
     return text;
@@ -298,6 +342,11 @@ std::string to_string(const Query& query) {
 bool contains_aggregate(const Expr& expr) noexcept {
     if (expr.kind == ExprKind::Aggregate) {
         return true;
+    }
+    for (const auto& item : expr.list) {
+        if (contains_aggregate(*item)) {
+            return true;
+        }
     }
     return (expr.lhs && contains_aggregate(*expr.lhs)) ||
            (expr.rhs && contains_aggregate(*expr.rhs));

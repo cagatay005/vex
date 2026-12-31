@@ -1,5 +1,10 @@
 #include "vex/exec/eval.hpp"
 
+#include <algorithm>
+#include <functional>
+#include <string>
+#include <vector>
+
 namespace vex::exec {
 
 namespace {
@@ -62,7 +67,80 @@ Value comparison(Op op, const Value& a, const Value& b) {
     }
 }
 
+Truth any_equal(const Value& a, const Node& n, EvalContext& ctx) {
+    bool unknown = false;
+    for (const auto& item : n.list) {
+        const Truth t = truth(comparison(Op::Eq, a, eval(*item, ctx)));
+        if (t == Truth::True) {
+            return t;
+        }
+        unknown = unknown || t == Truth::Unknown;
+    }
+    return unknown ? Truth::Unknown : Truth::False;
+}
+
+bool num_less(const Num& a, const Num& b) noexcept { return compare_num(a, b) < 0; }
+
+bool has_num(const std::vector<Num>& sorted, const Num& x) noexcept {
+    return std::binary_search(sorted.begin(), sorted.end(), x, num_less);
+}
+
 } // namespace
+
+void InSet::add(const Value& literal) {
+    ++size;
+    switch (literal.type) {
+    case Type::Null:
+        has_null = true;
+        break;
+    case Type::Bool:
+        (literal.boolean ? has_true : has_false) = true;
+        break;
+    case Type::Number:
+        numbers.push_back(literal.num());
+        break;
+    case Type::String: {
+        strings.emplace_back(literal.text);
+        Num x;
+        if (to_num(literal, x)) {
+            numeric_strings.push_back(x);
+        }
+        break;
+    }
+    }
+}
+
+void InSet::finish() {
+    std::sort(numbers.begin(), numbers.end(), num_less);
+    std::sort(numeric_strings.begin(), numeric_strings.end(), num_less);
+    std::sort(strings.begin(), strings.end());
+}
+
+Truth InSet::contains(const Value& v) const noexcept {
+    bool found = false;
+    switch (v.type) {
+    case Type::Null:
+        return Truth::Unknown;
+    case Type::Bool:
+        found = v.boolean ? has_true : has_false;
+        break;
+    case Type::Number:
+        found = has_num(numbers, v.num()) || has_num(numeric_strings, v.num());
+        break;
+    case Type::String: {
+        found = std::binary_search(strings.begin(), strings.end(), v.text, std::less<>());
+        Num x;
+        if (!found && !numbers.empty() && to_num(v, x)) {
+            found = has_num(numbers, x);
+        }
+        break;
+    }
+    }
+    if (found) {
+        return Truth::True;
+    }
+    return has_null ? Truth::Unknown : Truth::False;
+}
 
 Value eval(const Node& n, EvalContext& ctx) {
     switch (n.op) {
@@ -131,6 +209,20 @@ Value eval(const Node& n, EvalContext& ctx) {
             return Value::of_bool(true);
         }
         return from_truth(a == Truth::False && b == Truth::False ? Truth::False : Truth::Unknown);
+    }
+    case Op::In: {
+        const Value a = eval(*n.a, ctx);
+        return from_truth(n.set ? n.set->contains(a) : any_equal(a, n, ctx));
+    }
+    case Op::Between: {
+        const Value a = eval(*n.a, ctx);
+        const Truth low = truth(comparison(Op::Ge, a, eval(*n.list[0], ctx)));
+        const Truth high = truth(comparison(Op::Le, a, eval(*n.list[1], ctx)));
+        if (low == Truth::False || high == Truth::False) {
+            return Value::of_bool(false);
+        }
+        return from_truth(low == Truth::True && high == Truth::True ? Truth::True
+                                                                    : Truth::Unknown);
     }
     case Op::Match:
     case Op::NotMatch:

@@ -43,6 +43,30 @@ TEST_CASE("exec: global aggregates") {
     CHECK_EQ(stats.matched, std::uint64_t{6});
 }
 
+TEST_CASE("exec: IN and BETWEEN") {
+    for (const auto engine : {vex::exec::Engine::Row, vex::exec::Engine::Vector}) {
+        CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE level IN ('WARN', 'ERROR')", kLogs, engine),
+                 std::string("ms\n250.5\n120\n1000\n"));
+        // "200" and 200 both equal the number 200, and a missing status is unknown.
+        CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE status IN (200, 429)", kLogs, engine),
+                 std::string("ms\n10\n30\n120\n"));
+        CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE status NOT IN (200, 429)", kLogs, engine),
+                 std::string("ms\n250.5\n1000\n"));
+        CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE status NOT IN (200, NULL)", kLogs, engine),
+                 std::string("ms\n"));
+        CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE ms BETWEEN 30 AND 250.5", kLogs, engine),
+                 std::string("ms\n250.5\n30\n120\n"));
+        CHECK_EQ(run_csv("SELECT ms FROM 'x.jsonl' WHERE ms * 2 NOT BETWEEN 60 AND 501", kLogs,
+                         engine),
+                 std::string("ms\n10\n1000\n"));
+    }
+    std::string nested = "ms";
+    for (int i = 0; i < 40; ++i) {
+        nested = "(" + nested + " BETWEEN 0 AND 1)";
+    }
+    (void)run_csv("SELECT ms FROM 'x.jsonl' WHERE " + nested, kLogs); // finishes: linear plan
+}
+
 TEST_CASE("exec: group by keeps first-seen order and orders on request") {
     CHECK_EQ(run_csv("SELECT service, COUNT(*) AS n FROM 'x.jsonl' GROUP BY service", kLogs),
              std::string("service,n\nauth,3\nbilling,2\nsearch,1\n"));
