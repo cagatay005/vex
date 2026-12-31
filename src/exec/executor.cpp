@@ -1,6 +1,7 @@
 #include "vex/exec/executor.hpp"
 
 #include "vex/exec/eval.hpp"
+#include "vex/scan/encoding.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -183,6 +184,11 @@ unsigned thread_count(const ExecOptions& options, std::size_t bytes) {
     return threads;
 }
 
+// The records of the input: text formats without a byte order mark, binary as it is.
+std::string_view source_content(const Plan& plan, std::string_view data) {
+    return plan.format == SourceFormat::Binary ? data : scan::skip_utf8_bom(data);
+}
+
 void scan_with(const Plan& plan, const ExecOptions& options, std::string_view data, Partial& out) {
     if (options.engine == Engine::Vector) {
         scan_vector(plan, data, out, options.count_records);
@@ -195,6 +201,7 @@ void scan_with(const Plan& plan, const ExecOptions& options, std::string_view da
 
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats) {
+    data = source_content(plan, data);
     const unsigned threads = thread_count(options, data.size());
 
     Partial total;
@@ -266,6 +273,7 @@ void add_stats(ExecStats& into, const ExecStats& from) {
 void execute_stream(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats, const RowSink& sink) {
     stats = ExecStats{};
+    data = source_content(plan, data);
     const unsigned threads = thread_count(options, data.size());
     // Bounded chunks keep the rows held in memory bounded too.
     const std::size_t parts = std::max<std::size_t>(std::size_t{threads} * 4,

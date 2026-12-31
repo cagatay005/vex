@@ -1,5 +1,7 @@
 #include "vex/exec/schema.hpp"
 
+#include "vex/scan/encoding.hpp"
+
 #include <charconv>
 #include <cstring>
 #include <fstream>
@@ -79,7 +81,7 @@ BinarySchema parse_schema(std::string_view text) {
     std::size_t offset = 0;
     std::size_t declared_size = 0;
     std::size_t line_no = 0;
-    std::istringstream in{std::string(text)};
+    std::istringstream in{std::string(scan::skip_utf8_bom(text))};
     std::string line;
     while (std::getline(in, line)) {
         ++line_no;

@@ -4,6 +4,7 @@ add_executable(vex_tests
   test_mapped_file.cpp
   test_newline.cpp
   test_lines.cpp
+  test_encoding.cpp
   test_lexer.cpp
   test_parser.cpp
   test_json.cpp
