@@ -64,3 +64,31 @@ jobs:
           path: |
             build-win/src/vex.exe
             build-win/tests/vex_tests.exe
+
+  # The install scripts of this commit with the latest published release.
+  install-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $before = [Environment]::GetEnvironmentVariable('Path', 'User')
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          $rows = vex -o csv "SELECT COUNT(*) FROM 'tests/data/sample.jsonl'"
+          if (($rows -join ',') -ne 'COUNT(*),5') { throw "unexpected query result: $rows" }
+          $after = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\vex'
+          if (($after -split ';') -notcontains $dir) { throw "not on the user PATH: $after" }
+          if ($before -and -not $after.StartsWith($before.TrimEnd(';'))) { throw 'PATH entries were lost' }
+          Get-Content install.ps1 -Raw | Invoke-Expression # again: must not add a second entry
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -ne $after) { throw 'PATH changed twice' }
+
+  install-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sh install.sh
+          "$HOME/.local/bin/vex" -o csv "SELECT COUNT(*) FROM 'tests/data/sample.jsonl'"
