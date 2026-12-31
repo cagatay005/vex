@@ -88,6 +88,8 @@ sorgu başında bir kez derlenir.
   FALSE'tur. `TRUE OR NULL` TRUE'dur.
 - İki taraf da sayıya çevrilebiliyorsa sayısal karşılaştırma yapılır. Tamamı JSON sayısı
   olan metinler de sayı sayılır: `"500" = 500` doğrudur.
+  Baştaki sıfırlar kabul edilir; `"08" >= 8` ve `"007" = 7` de doğrudur. Bir kodu metin
+  olarak karşılaştırmak için tırnak kullanın: `code = '007'`, `"7"` ile eşleşmez.
 - İki metin bayt sırasıyla karşılaştırılır (`'10' < '9'`).
 - Karşılaştırılamayan türlerde (ör. sayıya çevrilemeyen bir metinle bir sayı, ya da
   mantıksal bir değerle bir sayı) `=` FALSE, `!=` TRUE verir. Sıralama operatörleri ise
@@ -165,8 +167,9 @@ NFA simülasyonu kullanılır. `vex explain` hangi yolun seçildiğini gösterir
 - Tırnaklı alan ayraç, satır sonu ve tırnak yerine `""` içerebilir; en fazla 1 MiB olabilir.
 - Boş alan NULL'dır, `""` ise boş metin.
 - JSON sayısı olan alan, tırnaklı olsun olmasın sayıdır; `1.50` bu yüzden `1.5` okunur.
-  Kodlar metin kalır: `007`, `12e4` ve 2^64 ile üstündeki tamsayılar. `true` ve `false` da
+  Kodlar metin kalır ve basamakları korunur: `007`, `12e4` ve 2^64 ile üstündeki tamsayılar. `true` ve `false` da
   metindir: `'true'` ile karşılaştırın. `12,5` gibi virgüllü ondalıklar da metindir.
+- `ORDER BY`, `08` gibi sıfırla başlayan değerleri sayıların arasına yerleştirir.
 - Başlıktan fazla ya da az alanı olan veya kapanan tırnaktan sonra metin içeren kayıtlar
   bozuk sayılır: atlanır ve sayılır. Boş satırlar yok sayılır.
 - Birden çok dosyada sütunlar adlarıyla eşleştirilir; bir dosyada olmayan sütun orada

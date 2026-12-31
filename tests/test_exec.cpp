@@ -70,6 +70,18 @@ TEST_CASE("exec: IN and BETWEEN") {
     (void)run_csv("SELECT ms FROM 'x.jsonl' WHERE " + nested, kLogs); // finishes: linear plan
 }
 
+TEST_CASE("exec: strings with leading zeros compare as numbers") {
+    // Documented: hours and months are often written "08", and `hour >= 8` must not
+    // silently lose them.
+    const std::string data = "{\"h\":\"07\"}\n{\"h\":\"08\"}\n{\"h\":\"10\"}\n";
+    for (const auto engine : {vex::exec::Engine::Row, vex::exec::Engine::Vector}) {
+        CHECK_EQ(run_csv("SELECT h FROM 'x.jsonl' WHERE h >= 8", data, engine),
+                 std::string("h\n08\n10\n"));
+        CHECK_EQ(run_csv("SELECT h FROM 'x.jsonl' WHERE h = 7", data, engine), std::string("h\n07\n"));
+        CHECK_EQ(run_csv("SELECT h FROM 'x.jsonl' WHERE h = '7'", data, engine), std::string("h\n"));
+    }
+}
+
 TEST_CASE("exec: HAVING filters groups") {
     for (const auto engine : {vex::exec::Engine::Row, vex::exec::Engine::Vector}) {
         CHECK_EQ(run_csv("SELECT service, COUNT(*) AS n FROM 'x.jsonl' GROUP BY service "

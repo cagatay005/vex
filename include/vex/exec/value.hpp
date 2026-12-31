@@ -65,6 +65,19 @@ struct Value {
         v.text = s;
         return v;
     }
+    // Text such as 007 in a CSV column, where 10 is a number: it stays text, but
+    // ORDER BY has to place it among the numbers. For strings `boolean` marks this and
+    // `number`/`wide` hold the value; Cell keeps them.
+    static Value of_padded_number(std::string_view s, const Num& n) noexcept {
+        Value v = of_num(n);
+        v.type = Type::String;
+        v.boolean = true;
+        v.text = s;
+        return v;
+    }
+    bool sorts_as_number() const noexcept {
+        return type == Type::Number || (type == Type::String && boolean);
+    }
 };
 
 // Owning value, used for group keys and result rows.
@@ -85,8 +98,8 @@ enum class Truth { False, True, Unknown };
 
 Truth truth(const Value& v) noexcept;
 
-// Numbers are numbers; strings convert when the whole string is a JSON number
-// ("500" -> 500). Bools and NULL do not convert. to_num keeps large integers exact;
+// Numbers are numbers; strings convert when the whole string is a JSON number, also
+// one with leading zeros ("500" -> 500, "08" -> 8). Bools and NULL do not convert. to_num keeps large integers exact;
 // to_number gives the double used for arithmetic.
 bool to_num(const Value& v, Num& out) noexcept;
 bool to_number(const Value& v, double& out) noexcept;
@@ -99,7 +112,8 @@ bool to_number(const Value& v, double& out) noexcept;
 // Returns -1/0/1 in `order`; false when not comparable.
 bool compare(const Value& a, const Value& b, int& order) noexcept;
 
-// Total order used by ORDER BY: false < true < numbers < strings < NULL.
+// Total order used by ORDER BY: false < true < numbers < strings < NULL. Zero-padded
+// CSV values (Value::of_padded_number) count as numbers here.
 // (ORDER BY additionally keeps NULLs last when sorting descending.)
 int sort_compare(const Value& a, const Value& b) noexcept;
 

@@ -154,7 +154,26 @@ TEST_CASE("csv: values and types") {
         CHECK_EQ(run_csv("SELECT _line FROM 'x.csv' WHERE t = 'comma'", data, engine),
                  std::string("_line\n\"comma,\"\"x,y\"\"\"\n"));
         CHECK_EQ(run_csv("SELECT t FROM 'x.csv' ORDER BY v LIMIT 2", data, engine),
-                 std::string("t\nfraction\nint\n")); // numeric, not byte order
+                 std::string("t\nfraction\nzeros\n")); // by value: 1.5, 007, 12
+    }
+}
+
+TEST_CASE("csv: zero-padded values sort among the numbers") {
+    const std::string data = "h,n\n10,1\n08,2\nx,3\n07,4\n11,5\n,6\n-05,7\n09.5,8\n08,9\n";
+    for (const auto engine : {Engine::Row, Engine::Vector}) {
+        for (const unsigned threads : {1u, 3u}) {
+            CHECK_EQ(run_csv("SELECT h, n FROM 'x.csv' ORDER BY h", data, engine, threads),
+                     std::string("h,n\n-05,7\n07,4\n08,2\n08,9\n09.5,8\n10,1\n11,5\nx,3\n,6\n"));
+            CHECK_EQ(run_csv("SELECT h FROM 'x.csv' WHERE h >= 8 ORDER BY h DESC LIMIT 3", data, engine,
+                             threads),
+                     std::string("h\n11\n10\n09.5\n"));
+            CHECK_EQ(run_csv("SELECT h, SUM(n) FROM 'x.csv' WHERE h > 0 GROUP BY h ORDER BY h", data,
+                             engine, threads),
+                     std::string("h,SUM(n)\n07,4\n08,11\n09.5,8\n10,1\n11,5\n"));
+            CHECK_EQ(run_csv("SELECT DISTINCT h FROM 'x.csv' WHERE h IN (7, '10') ORDER BY h", data,
+                             engine, threads),
+                     std::string("h\n07\n10\n"));
+        }
     }
 }
 

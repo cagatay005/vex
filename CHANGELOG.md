@@ -4,6 +4,14 @@ All notable changes to vex are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-31
+
+### Fixed
+- `ORDER BY` on a CSV column with zero-padded values put them after all other numbers:
+  hours came out as 10, 11, 07, 08, 09. They are now sorted by value.
+- The documentation said that only strings which are JSON numbers compare as numbers.
+  Strings with leading zeros do too (`"08" >= 8`), and this is now documented and tested.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added
@@ -102,6 +110,7 @@ First release.
 - Output as a table, CSV, JSON or JSONL; `vex explain`, `vex count` and `--stats`.
 - Linux and Windows (MSVC and MinGW) builds with CI, sanitizers and differential tests.
 
+[1.3.1]: https://github.com/cagatay005/vex/releases/tag/v1.3.1
 [1.3.0]: https://github.com/cagatay005/vex/releases/tag/v1.3.0
 [1.2.0]: https://github.com/cagatay005/vex/releases/tag/v1.2.0
 [1.1.1]: https://github.com/cagatay005/vex/releases/tag/v1.1.1

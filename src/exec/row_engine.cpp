@@ -52,8 +52,8 @@ Value csv_value(const csv::RawField& field, std::string& scratch) {
         const std::size_t d = first == '-' ? 1 : 0; // the first digit
         const bool padded = field.text[d] == '0' && d + 1 < field.text.size() &&
                             field.text[d + 1] >= '0' && field.text[d + 1] <= '9';
-        if (!code && !huge && !padded) {
-            return Value::of_num(x);
+        if (!code && !huge) {
+            return padded ? Value::of_padded_number(field.text, x) : Value::of_num(x);
         }
     }
     if (!field.escaped) {

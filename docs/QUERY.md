@@ -85,6 +85,8 @@ compiled once when the query starts.
   is TRUE.
 - If both sides convert to numbers, the comparison is numeric. Strings that are a
   complete JSON number count as numbers: `"500" = 500` is true.
+  Leading zeros are accepted, so `"08" >= 8` and `"007" = 7` are true as well. To compare
+  a code as text, quote it: `code = '007'` does not match `"7"`.
 - Two strings compare byte by byte (`'10' < '9'`).
 - Types that cannot be compared (a non-numeric string and a number, or a boolean and a
   number) give FALSE for `=` and TRUE for `!=`; ordering operators give NULL.
@@ -163,8 +165,9 @@ used, and if the DFA would be too large (more than 4096 states) an NFA simulatio
   1 MiB long.
 - An empty field is NULL; `""` is an empty string.
 - A field that is a JSON number is a number, quoted or not, so `1.50` reads as `1.5`.
-  Codes stay text: `007`, `12e4` and integers of 2^64 and more. So do `true` and `false`:
+  Codes stay text and keep their digits: `007`, `12e4` and integers of 2^64 and more. So do `true` and `false`:
   compare them with `'true'`. Decimal commas (`12,5`) are text as well.
+- `ORDER BY` places zero-padded values such as `08` among the numbers.
 - Records with more or fewer fields than the header, or with text after a closing quote,
   are malformed: they are skipped and counted. Blank lines are ignored.
 - With several files, columns are matched by name; a column that a file lacks is NULL

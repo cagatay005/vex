@@ -162,6 +162,9 @@ int three_way(std::string_view a, std::string_view b) noexcept {
 }
 
 int type_rank(const Value& v) noexcept {
+    if (v.sorts_as_number()) {
+        return 1;
+    }
     switch (v.type) {
     case Type::Bool:
         return 0;
@@ -206,6 +209,9 @@ int sort_compare(const Value& a, const Value& b) noexcept {
     const int rb = type_rank(b);
     if (ra != rb) {
         return ra < rb ? -1 : 1;
+    }
+    if (a.sorts_as_number()) {
+        return compare_num(a.num(), b.num());
     }
     switch (a.type) {
     case Type::Bool:
