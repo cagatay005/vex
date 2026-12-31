@@ -75,7 +75,7 @@ Value binary_value(const char* record, const BinaryField& field) {
 
 namespace {
 
-class RowScanner {
+class RowScanner final : public RecordScanner {
 public:
     RowScanner(const Plan& plan, Partial& out, const CsvLayout* layout)
         : plan_(plan), out_(out), layout_(layout), field_set_(plan.fields), extractor_(field_set_),
@@ -95,7 +95,7 @@ public:
         }
     }
 
-    void run(std::string_view data) {
+    void scan(std::string_view data) override {
         out_.stats.bytes += data.size();
         if (plan_.format == SourceFormat::Binary) {
             run_binary(data);
@@ -226,7 +226,12 @@ void scan_rows(const Plan& plan, std::string_view data, Partial& out, const CsvL
     if (plan.limit && *plan.limit == 0 && !plan.aggregate) {
         return;
     }
-    RowScanner(plan, out, layout).run(data);
+    make_row_scanner(plan, out, layout)->scan(data);
+}
+
+std::unique_ptr<RecordScanner> make_row_scanner(const Plan& plan, Partial& out,
+                                                const CsvLayout* layout) {
+    return std::make_unique<RowScanner>(plan, out, layout);
 }
 
 } // namespace vex::exec

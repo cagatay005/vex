@@ -8,6 +8,7 @@ add_executable(vex_tests
   test_file_pattern.cpp
   test_pipe.cpp
   test_csv.cpp
+  test_disk.cpp
   test_lexer.cpp
   test_parser.cpp
   test_json.cpp
@@ -66,6 +67,14 @@ set_tests_properties(cli_file_pattern_no_match PROPERTIES PASS_REGULAR_EXPRESSIO
 
 add_test(NAME cli_csv COMMAND vex -o csv "SELECT service, COUNT(*) AS n FROM '${CMAKE_CURRENT_SOURCE_DIR}/data/sample.csv' GROUP BY service")
 set_tests_properties(cli_csv PROPERTIES PASS_REGULAR_EXPRESSION "^service,n\nauth,2\nbilling,1\n$")
+
+# Both ways of reading files, whatever the default of the system is.
+foreach(io mmap read)
+  add_test(NAME cli_io_${io} COMMAND vex -o csv "SELECT service, COUNT(*) AS n FROM '${VEX_SAMPLE}' WHERE level = 'ERROR' GROUP BY service ORDER BY service")
+  add_test(NAME cli_io_${io}_count COMMAND vex count ${VEX_SAMPLE})
+  set_tests_properties(cli_io_${io} PROPERTIES ENVIRONMENT "VEX_IO=${io}" PASS_REGULAR_EXPRESSION "^service,n\nauth,1\nbilling,1\n$")
+  set_tests_properties(cli_io_${io}_count PROPERTIES ENVIRONMENT "VEX_IO=${io}" PASS_REGULAR_EXPRESSION "^5 ")
+endforeach()
 
 if(NOT WIN32)
   add_test(NAME cli_stdin COMMAND sh -c "cat '${VEX_SAMPLE}' | $<TARGET_FILE:vex> -o csv \"SELECT COUNT(*) FROM '-' WHERE level = 'ERROR'\"")

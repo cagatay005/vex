@@ -1,6 +1,7 @@
 add_library(vex_core STATIC
   io/mapped_file.cpp
   io/file_pattern.cpp
+  io/file_reader.cpp
   io/standard_input.cpp
   simd/newline_scalar.cpp
   simd/newline_sse2.cpp

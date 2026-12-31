@@ -2,6 +2,7 @@
 #include "vex/exec/output.hpp"
 #include "vex/exec/plan.hpp"
 #include "vex/io/file_pattern.hpp"
+#include "vex/io/file_reader.hpp"
 #include "vex/io/mapped_file.hpp"
 #include "vex/io/standard_input.hpp"
 #include "vex/query/error.hpp"
@@ -155,6 +156,43 @@ void check_unchanged(const vex::io::MappedFile& file, const std::string& path) {
     }
 }
 
+// Whether files are read in blocks instead of being mapped. VEX_IO=mmap|read overrides
+// the default of the system (see io::FileReader).
+bool read_in_blocks() {
+    const char* const choice = std::getenv("VEX_IO");
+    if (choice != nullptr && *choice != '\0') {
+        const std::string_view value = choice;
+        if (value != "mmap" && value != "read") {
+            throw std::runtime_error("VEX_IO must be 'mmap' or 'read', not '" + std::string(value) +
+                                     "'");
+        }
+        return value == "read";
+    }
+    return VEX_WINDOWS != 0;
+}
+
+// Lines and bytes of a file, read block by block.
+std::size_t count_file(const std::string& path, std::size_t& bytes) {
+    const auto reader = vex::io::FileReader::open(path);
+    std::vector<char> buffer(std::size_t{1} << 20);
+    std::size_t newlines = 0;
+    std::uint64_t at = 0;
+    char last = '\n';
+    while (const std::size_t got = reader.read_at(at, buffer.data(), buffer.size())) {
+        if (at == 0) {
+            (void)vex::scan::text_content({buffer.data(), got}, path); // throws for UTF-16
+        }
+        newlines += vex::simd::count_newlines(buffer.data(), got);
+        last = buffer[got - 1];
+        at += got;
+    }
+    if (at < reader.size()) {
+        throw std::runtime_error("'" + path + "' changed while it was being read (truncated?)");
+    }
+    bytes += static_cast<std::size_t>(at);
+    return newlines + (last != '\n' ? 1 : 0);
+}
+
 // Lines and bytes of standard input.
 std::size_t count_standard_input(std::size_t& bytes) {
     vex::io::StandardInput input;
@@ -205,6 +243,12 @@ int run_count(const Options& o) {
                 std::printf("%zu -\n", lines);
                 continue;
             }
+            if (read_in_blocks()) {
+                const std::size_t lines = count_file(path, total_bytes);
+                total_lines += lines;
+                std::printf("%zu %s\n", lines, path.c_str());
+                continue;
+            }
             const auto file = vex::io::MappedFile::open(path);
             const std::size_t lines = vex::scan::count_lines(vex::scan::text_content(file.view(), path));
             check_unchanged(file, path);
@@ -237,9 +281,13 @@ struct Source {
     std::unique_ptr<vex::io::StandardInput> pipe;
     std::string pipe_head; // read from the pipe while planning
 
-    void open_files(const std::string& source) {
+    void open_files(const std::string& source, bool blocks = false) {
         paths = vex::io::expand_path(source);
         for (const auto& path : paths) {
+            if (blocks) {
+                inputs.push_back(vex::exec::Input::from_file(path));
+                continue;
+            }
             files.push_back(vex::io::MappedFile::open(path));
             inputs.push_back({files.back().view(), path});
         }
@@ -275,7 +323,7 @@ vex::exec::Plan open_query(const vex::query::Query& query, const Options& o, Sou
         if (piped) {
             source.pipe = std::make_unique<vex::io::StandardInput>();
         } else {
-            source.open_files(query.source);
+            source.open_files(query.source, read_in_blocks());
         }
         return plan;
     }

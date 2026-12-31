@@ -183,7 +183,7 @@ void collect_slots(const Node& n, std::vector<char>& used) {
     }
 }
 
-class VectorScanner {
+class VectorScanner final : public RecordScanner {
 public:
     VectorScanner(const Plan& plan, Partial& out, bool count_records, const CsvLayout* layout)
         : plan_(plan), out_(out), count_records_(count_records), layout_(layout),
@@ -224,7 +224,7 @@ public:
         }
     }
 
-    void run(std::string_view data) {
+    void scan(std::string_view data) override {
         out_.stats.bytes += data.size();
         if (plan_.format == SourceFormat::Binary) {
             run_binary(data);
@@ -666,7 +666,12 @@ void scan_vector(const Plan& plan, std::string_view data, Partial& out, bool cou
     if (plan.limit && *plan.limit == 0 && !plan.aggregate) {
         return;
     }
-    VectorScanner(plan, out, count_records, layout).run(data);
+    make_vector_scanner(plan, out, count_records, layout)->scan(data);
+}
+
+std::unique_ptr<RecordScanner> make_vector_scanner(const Plan& plan, Partial& out,
+                                                   bool count_records, const CsvLayout* layout) {
+    return std::make_unique<VectorScanner>(plan, out, count_records, layout);
 }
 
 } // namespace vex::exec

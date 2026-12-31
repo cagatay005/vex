@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,7 @@ struct ExecOptions {
     Engine engine = Engine::Vector;
     unsigned threads = 0;                        // 0 = one per hardware thread
     std::size_t min_bytes_per_thread = 1 << 20; // smaller inputs use fewer threads
+    std::size_t read_block = std::size_t{1} << 20; // for Input::on_disk
     bool count_records = true; // exact ExecStats::records even when lines are skipped unread
 };
 
@@ -66,6 +68,20 @@ struct CsvLayout {
 // Reads one field of a binary record; NaN becomes NULL.
 Value binary_value(const char* record, const BinaryField& field);
 
+// Scans blocks of whole records one after the other into the same Partial. Reusing one
+// scanner keeps its column buffers.
+class RecordScanner {
+public:
+    virtual ~RecordScanner() = default;
+    // Nothing of `data` is referenced after the call.
+    virtual void scan(std::string_view data) = 0;
+};
+
+std::unique_ptr<RecordScanner> make_row_scanner(const Plan& plan, Partial& out,
+                                                const CsvLayout* layout);
+std::unique_ptr<RecordScanner> make_vector_scanner(const Plan& plan, Partial& out,
+                                                   bool count_records, const CsvLayout* layout);
+
 // Scans `data` record by record with the reference (row-at-a-time) engine.
 // CSV sources need the `layout` of the file; `data` starts after the header.
 void scan_rows(const Plan& plan, std::string_view data, Partial& out,
@@ -95,6 +111,11 @@ std::vector<std::string_view> split_records(std::string_view data, std::size_t r
 struct Input {
     std::string_view data;
     std::string name; // for error messages
+    // Set by from_file: the bytes are read from the file `name` in small blocks, by the
+    // thread that needs them, and `data` is not used. Not for CSV.
+    bool on_disk = false;
+
+    static Input from_file(std::string path) { return Input{{}, std::move(path), true}; }
 };
 
 // The columns of CSV inputs for PlanOptions::columns: those of the first header, then

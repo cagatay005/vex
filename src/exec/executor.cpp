@@ -2,6 +2,7 @@
 
 #include "vex/exec/eval.hpp"
 #include "vex/exec/top_rows.hpp"
+#include "vex/io/file_reader.hpp"
 #include "vex/scan/encoding.hpp"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -189,11 +191,56 @@ unsigned thread_count(const ExecOptions& options, std::size_t bytes) {
     return threads;
 }
 
-// A run of whole records; CSV pieces know the layout of their file.
+// A file read in blocks (Input::on_disk).
+struct DiskFile {
+    std::string path;
+    std::uint64_t begin = 0; // after a byte order mark
+    std::uint64_t size = 0;
+};
+
+// A run of whole records; CSV pieces know the layout of their file. A piece of a file on
+// disk is the byte range [begin, end) instead, and stands for the records that start in
+// it: where exactly they lie is found out by the thread that reads them.
 struct Piece {
     std::string_view data;
     std::shared_ptr<const CsvLayout> layout;
+    std::shared_ptr<const DiskFile> file;
+    std::uint64_t begin = 0;
+    std::uint64_t end = 0;
+
+    std::size_t size() const noexcept {
+        return file ? static_cast<std::size_t>(end - begin) : data.size();
+    }
 };
+
+Piece open_disk_file(const Plan& plan, const std::string& path) {
+    if (is_csv(plan.format)) {
+        // Newlines inside quotes: where a record starts depends on everything before.
+        throw std::logic_error("CSV files cannot be read in independent blocks");
+    }
+    const auto reader = io::FileReader::open(path);
+    auto file = std::make_shared<DiskFile>();
+    file->path = path;
+    file->size = reader.size();
+    if (plan.format != SourceFormat::Binary) {
+        std::string head(3, '\0');
+        std::size_t have = 0;
+        while (have < head.size()) {
+            const std::size_t got = reader.read_at(have, head.data() + have, head.size() - have);
+            if (got == 0) {
+                break;
+            }
+            have += got;
+        }
+        head.resize(have);
+        file->begin = have - scan::text_content(head, path).size();
+    }
+    Piece piece;
+    piece.begin = file->begin;
+    piece.end = std::max(file->begin, file->size);
+    piece.file = std::move(file);
+    return piece;
+}
 
 char forced_delimiter(SourceFormat format) noexcept {
     return format == SourceFormat::Tsv ? '\t' : '\0'; // 0: detect it
@@ -217,7 +264,12 @@ std::vector<Piece> contents(const Plan& plan, const std::vector<Input>& inputs) 
     std::vector<Piece> out;
     out.reserve(inputs.size());
     for (const auto& input : inputs) {
-        Piece piece{input.data, nullptr};
+        if (input.on_disk) {
+            out.push_back(open_disk_file(plan, input.name));
+            continue;
+        }
+        Piece piece;
+        piece.data = input.data;
         if (plan.format != SourceFormat::Binary) {
             piece.data = scan::text_content(input.data, input.name);
         }
@@ -235,7 +287,7 @@ std::vector<Piece> contents(const Plan& plan, const std::vector<Input>& inputs) 
 std::size_t total_size(const std::vector<Piece>& pieces) {
     std::size_t bytes = 0;
     for (const auto& piece : pieces) {
-        bytes += piece.data.size();
+        bytes += piece.size();
     }
     return bytes;
 }
@@ -247,20 +299,150 @@ std::vector<Piece> make_chunks(const Plan& plan, const std::vector<Piece>& piece
     std::vector<Piece> chunks;
     const std::size_t target = total_size(pieces) / std::max<std::size_t>(parts, 1) + 1;
     for (const auto& piece : pieces) {
-        const std::size_t share = (piece.data.size() + target - 1) / target;
+        const std::size_t share = (piece.size() + target - 1) / target;
+        if (piece.file) {
+            const std::uint64_t unit =
+                plan.format == SourceFormat::Binary ? plan.schema.record_size : 1;
+            const std::uint64_t units = piece.size() / unit;
+            std::uint64_t at = piece.begin;
+            for (std::size_t k = 1; k <= share; ++k) {
+                // The last part also takes an incomplete binary record.
+                const std::uint64_t to =
+                    k == share ? piece.end : piece.begin + units / share * k * unit;
+                if (to > at) {
+                    Piece part = piece;
+                    part.begin = at;
+                    part.end = to;
+                    chunks.push_back(std::move(part));
+                    at = to;
+                }
+            }
+            continue;
+        }
         const auto cut = plan.format == SourceFormat::Binary
                              ? split_records(piece.data, plan.schema.record_size, share)
                          : piece.layout != nullptr
                              ? csv::split(piece.data, piece.layout->delimiter, share)
                              : split_lines(piece.data, share);
         for (const auto data : cut) {
-            chunks.push_back({data, piece.layout});
+            Piece part;
+            part.data = data;
+            part.layout = piece.layout;
+            chunks.push_back(std::move(part));
         }
     }
     return chunks;
 }
 
-void scan_with(const Plan& plan, const ExecOptions& options, const Piece& piece, Partial& out) {
+// What a thread keeps between pieces: its own handle and a buffer that stays in the
+// processor's cache.
+struct ReadState {
+    std::shared_ptr<const DiskFile> file;
+    io::FileReader reader;
+    std::vector<char> buffer;
+};
+
+// Reads the records that start in [piece.begin, piece.end) block by block. A line that
+// begins before the range belongs to the previous piece, one that ends after it to this
+// one, so every line is read exactly once whatever the cut.
+void scan_disk(const Plan& plan, const Piece& piece, std::size_t block, ReadState& state,
+               RecordScanner& scanner, const Partial& out) {
+    if (state.file != piece.file) {
+        state.reader = io::FileReader::open(piece.file->path);
+        state.file = piece.file;
+    }
+    const bool binary = plan.format == SourceFormat::Binary;
+    if (binary) { // whole records, except for the end of the file
+        block = std::max<std::size_t>(block / plan.schema.record_size, 1) * plan.schema.record_size;
+    }
+    std::vector<char>& buffer = state.buffer;
+    std::uint64_t at = piece.begin; // file offset of the next read
+    // The line at `begin` is ours only if the byte before it is a newline.
+    bool skipping = !binary && piece.begin > piece.file->begin;
+    if (skipping) {
+        --at;
+    }
+    std::size_t have = 0; // bytes in the buffer, which ends at file offset `at`
+    while (true) {
+        // Beyond the range only the rest of its last line is needed.
+        constexpr std::uint64_t kTail = 4096;
+        const std::uint64_t left = piece.file->size - at;
+        const auto want = static_cast<std::size_t>(std::min<std::uint64_t>(
+            {block, left, at < piece.end ? piece.end - at : std::max<std::uint64_t>(kTail, have)}));
+        if (buffer.size() < have + want) {
+            buffer.resize(std::max(have + want, have * 2)); // a very long line
+        }
+        std::size_t got = 0;
+        while (got < want) {
+            const std::size_t n = state.reader.read_at(at, buffer.data() + have + got, want - got);
+            if (n == 0) {
+                throw std::runtime_error("'" + piece.file->path +
+                                         "' changed while it was being read (truncated?); "
+                                         "the result would be incomplete");
+            }
+            got += n;
+            at += n;
+        }
+        const std::size_t fresh = have; // where the new bytes start
+        have += got;
+        const std::uint64_t base = at - have; // file offset of buffer[0]
+        const bool eof = at == piece.file->size;
+        std::size_t start = 0;
+        if (skipping) {
+            const std::size_t nl = std::string_view(buffer.data(), have).find('\n');
+            if (nl == std::string_view::npos || base + nl + 1 >= piece.end) {
+                if (nl != std::string_view::npos || at >= piece.end || eof) {
+                    return; // no line starts in this range
+                }
+                have = 0;
+                continue;
+            }
+            start = nl + 1;
+            skipping = false;
+        }
+        const std::string_view text(buffer.data(), have);
+        std::size_t stop = 0; // complete records end here
+        bool done = false;
+        if (binary) {
+            stop = have;
+            done = at >= piece.end;
+        } else {
+            if (at >= piece.end) {
+                // The last line of the range ends at the first newline from end - 1 on.
+                const std::uint64_t from = std::max({piece.end - 1, base + fresh, base + start});
+                const std::size_t nl = text.find('\n', static_cast<std::size_t>(from - base));
+                done = nl != std::string_view::npos || eof;
+                stop = nl != std::string_view::npos ? nl + 1 : (eof ? have : 0);
+            }
+            if (!done) {
+                const std::size_t nl = text.substr(std::max(fresh, start)).rfind('\n');
+                stop = nl == std::string_view::npos ? start : std::max(fresh, start) + nl + 1;
+            }
+        }
+        if (stop > start) {
+            scanner.scan(text.substr(start, stop - start));
+        }
+        if (done || out.stopped_early) {
+            return;
+        }
+        std::memmove(buffer.data(), buffer.data() + stop, have - stop);
+        have -= stop;
+    }
+}
+
+void scan_with(const Plan& plan, const ExecOptions& options, const Piece& piece, Partial& out,
+               ReadState& state) {
+    if (piece.file) {
+        if ((plan.limit && *plan.limit == 0 && !plan.aggregate) || piece.size() == 0) {
+            return;
+        }
+        const auto scanner =
+            options.engine == Engine::Vector
+                ? make_vector_scanner(plan, out, options.count_records, nullptr)
+                : make_row_scanner(plan, out, nullptr);
+        scan_disk(plan, piece, options.read_block, state, *scanner, out);
+        return;
+    }
     if (options.engine == Engine::Vector) {
         scan_vector(plan, piece.data, out, options.count_records, piece.layout.get());
     } else {
@@ -320,7 +502,8 @@ Partial scan_pieces(const Plan& plan, const std::vector<Piece>& pieces,
 
     Partial total;
     if (threads <= 1 && pieces.size() == 1) {
-        scan_with(plan, options, pieces[0], total);
+        ReadState state;
+        scan_with(plan, options, pieces[0], total, state);
     } else {
         // More chunks than threads, so a slow chunk does not hold everyone up.
         const std::size_t parts = std::size_t{threads} * 4;
@@ -330,13 +513,14 @@ Partial scan_pieces(const Plan& plan, const std::vector<Piece>& pieces,
         std::exception_ptr error;
         std::atomic<bool> failed{false};
         auto worker = [&] {
+            ReadState state;
             while (!failed.load(std::memory_order_relaxed)) {
                 const std::size_t i = next.fetch_add(1);
                 if (i >= chunks.size()) {
                     return;
                 }
                 try {
-                    scan_with(plan, options, chunks[i], partials[i]);
+                    scan_with(plan, options, chunks[i], partials[i], state);
                 } catch (...) {
                     if (!failed.exchange(true)) {
                         error = std::current_exception();
@@ -432,9 +616,10 @@ void stream_pieces(const Plan& plan, const std::vector<Piece>& pieces,
     };
 
     if (threads <= 1) {
+        ReadState state;
         for (const auto& chunk : chunks) {
             Partial p;
-            scan_with(plan, options, chunk, p);
+            scan_with(plan, options, chunk, p, state);
             if (!emit(p)) {
                 return;
             }
@@ -455,6 +640,7 @@ void stream_pieces(const Plan& plan, const std::vector<Piece>& pieces,
     std::exception_ptr error;
 
     auto worker = [&] {
+        ReadState state;
         std::unique_lock<std::mutex> lock(mutex);
         while (true) {
             changed.wait(lock, [&] {
@@ -467,7 +653,7 @@ void stream_pieces(const Plan& plan, const std::vector<Piece>& pieces,
             lock.unlock();
             std::exception_ptr failure;
             try {
-                scan_with(plan, options, chunks[i], partials[i]);
+                scan_with(plan, options, chunks[i], partials[i], state);
             } catch (...) {
                 failure = std::current_exception();
             }
@@ -545,7 +731,9 @@ public:
             }
             used_ = finished_ ? buffer_.size() : complete();
             if (used_ > 0) {
-                block = Piece{std::string_view(buffer_).substr(0, used_), layout_};
+                block = Piece{};
+                block.data = std::string_view(buffer_).substr(0, used_);
+                block.layout = layout_;
                 return true;
             }
         }
