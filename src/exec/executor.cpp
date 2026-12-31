@@ -1,6 +1,7 @@
 #include "vex/exec/executor.hpp"
 
 #include "vex/exec/eval.hpp"
+#include "vex/exec/top_rows.hpp"
 #include "vex/scan/encoding.hpp"
 
 #include <algorithm>
@@ -45,12 +46,14 @@ void merge_partial(const Plan& plan, Partial& into, Partial&& from) {
     if (into.stopped_early) {
         return; // earlier chunk already satisfied LIMIT
     }
+    TopRows top(plan, into.rows);
     for (auto& row : from.rows) {
         if (plan.sort.empty() && plan.limit && into.rows.size() >= *plan.limit) {
             into.stopped_early = true;
             return;
         }
         into.rows.push_back(std::move(row));
+        top.added();
     }
     into.stopped_early = from.stopped_early;
 }
@@ -64,7 +67,10 @@ std::vector<std::vector<Cell>> aggregate_rows(const Plan& plan, Partial& partial
         partial.aggs.emplace_back(plan.aggs.size());
     }
     std::vector<std::vector<Cell>> rows;
-    rows.reserve(partial.groups.size());
+    TopRows top(plan, rows);
+    if (!top.active()) {
+        rows.reserve(partial.groups.size());
+    }
     std::vector<Value> keys;
     std::vector<Cell> agg_cells(plan.aggs.size());
     std::vector<Value> agg_values(plan.aggs.size());
@@ -86,6 +92,7 @@ std::vector<std::vector<Cell>> aggregate_rows(const Plan& plan, Partial& partial
             row.push_back(Cell::from(eval(*output, ctx)));
         }
         rows.push_back(std::move(row));
+        top.added();
     }
     return rows;
 }
@@ -98,27 +105,7 @@ ResultTable finalize(const Plan& plan, Partial&& partial) {
                          plan.column_names.begin() + static_cast<std::ptrdiff_t>(plan.visible_columns));
     table.rows = plan.aggregate ? aggregate_rows(plan, partial) : std::move(partial.rows);
 
-    if (!plan.sort.empty()) {
-        std::stable_sort(table.rows.begin(), table.rows.end(),
-                         [&](const std::vector<Cell>& a, const std::vector<Cell>& b) {
-                             for (const auto& key : plan.sort) {
-                                 const Cell& x = a[key.column];
-                                 const Cell& y = b[key.column];
-                                 // NULLs go last in both directions.
-                                 if ((x.type == Type::Null) != (y.type == Type::Null)) {
-                                     return y.type == Type::Null;
-                                 }
-                                 const int c = sort_compare(x.view(), y.view());
-                                 if (c != 0) {
-                                     return key.descending ? c > 0 : c < 0;
-                                 }
-                             }
-                             return false;
-                         });
-    }
-    if (plan.limit && table.rows.size() > *plan.limit) {
-        table.rows.resize(static_cast<std::size_t>(*plan.limit));
-    }
+    sort_and_limit(plan, table.rows);
     for (auto& row : table.rows) {
         row.resize(plan.visible_columns);
     }
@@ -245,8 +232,13 @@ ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& 
         if (error) {
             std::rethrow_exception(error);
         }
-        for (auto& p : partials) {
-            merge_partial(plan, total, std::move(p));
+        for (std::size_t i = 0; i < partials.size(); ++i) {
+            if (i == 0) {
+                total = std::move(partials[0]);
+            } else {
+                merge_partial(plan, total, std::move(partials[i]));
+            }
+            partials[i] = Partial{}; // release what this chunk held
         }
     }
     stats = total.stats;

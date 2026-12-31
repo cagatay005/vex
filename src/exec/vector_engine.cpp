@@ -17,6 +17,7 @@
 #include "vex/util/platform.hpp"
 #include "vex/exec/executor.hpp"
 #include "vex/exec/line_filter.hpp"
+#include "vex/exec/top_rows.hpp"
 #include "vex/exec/vector_kernels.hpp"
 #include "vex/scan/lines.hpp"
 #include "vex/simd/memmem.hpp"
@@ -185,7 +186,7 @@ public:
         : plan_(plan), out_(out), count_records_(count_records), slots_(plan.fields.size()), values_(kBatch * slots_),
           scratch_(kBatch * slots_), numbers_(kBatch * slots_), category_(kBatch * slots_),
           numbers_ready_(slots_, 0), keys_(plan.group_keys.size()),
-          line_filter_(make_line_filter(plan)) {
+          line_filter_(make_line_filter(plan)), top_(plan, out.rows) {
         std::vector<char> in_filter(slots_, 0);
         if (plan.where) {
             collect_slots(*plan.where, in_filter);
@@ -576,12 +577,16 @@ private:
             }
             ctx_.fields = values_.data() + i * slots_;
             ctx_.line = lines_[i];
+            if (top_.rejects(ctx_)) {
+                return;
+            }
             std::vector<Cell> row;
             row.reserve(plan_.outputs.size());
             for (const auto& output : plan_.outputs) {
                 row.push_back(Cell::from(eval(*output, ctx_)));
             }
             out_.rows.push_back(std::move(row));
+            top_.added();
             if (plan_.sort.empty() && plan_.limit && out_.rows.size() >= *plan_.limit) {
                 more = false;
             }
@@ -612,6 +617,7 @@ private:
     std::array<std::uint32_t, kBatch> group_{};
     std::vector<Value> keys_;
     LineFilter line_filter_;
+    TopRows top_;
     std::vector<const BinaryField*> binary_fields_;
     EvalContext ctx_;
 };

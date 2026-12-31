@@ -34,6 +34,7 @@ add_library(vex_core STATIC
   exec/vector_engine.cpp
   exec/line_filter.cpp
   exec/schema.cpp
+  exec/top_rows.cpp
 )
 target_include_directories(vex_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 find_package(Threads REQUIRED)

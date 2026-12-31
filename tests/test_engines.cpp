@@ -266,6 +266,54 @@ TEST_CASE("engines: streaming stops when the sink says so or throws") {
     }
 }
 
+TEST_CASE("engines: ORDER BY with LIMIT equals sorting everything") {
+    // The row engine sorts every row; the vector engine and the chunk merge keep only
+    // the best ones. Few distinct keys make many ties, which input order decides.
+    using vex::exec::Engine;
+    std::mt19937 rng(31337);
+    const std::string data = make_random_jsonl(rng, 9000);
+    const char* orders[] = {"a", "a DESC", "s, a DESC", "b", "n.x DESC, s", "missing", "a * 0",
+                            "s DESC, b, a", "_line DESC"};
+    for (const char* order : orders) {
+        for (const int limit : {0, 1, 2, 10, 700, 3000, 100000}) {
+            for (const char* where : {"", " WHERE b > 300"}) {
+                const std::string query = std::string("SELECT _line, a FROM 'd.jsonl'") + where +
+                                          " ORDER BY " + order + " LIMIT " + std::to_string(limit);
+                const std::string base = vex::test::run_csv(query, data, Engine::Row, 1);
+                for (const unsigned threads : {1u, 3u}) {
+                    if (vex::test::run_csv(query, data, Engine::Vector, threads) != base) {
+                        CHECK_EQ(query, std::string("(differs from sorting everything)"));
+                    }
+                }
+            }
+        }
+    }
+    // Every group is its own row: the cut also applies to aggregate results.
+    std::string many;
+    for (int i = 0; i < 5000; ++i) {
+        many += "{\"k\":" + std::to_string(i * 7919 % 5000) + "}\n";
+    }
+    CHECK_EQ(vex::test::run_csv("SELECT k, COUNT(*) FROM 'd.jsonl' GROUP BY k ORDER BY k DESC LIMIT 2",
+                                many, Engine::Vector, 2),
+             std::string("k,COUNT(*)\n4999,1\n4998,1\n"));
+    CHECK_EQ(vex::test::run_csv("SELECT k FROM 'd.jsonl' GROUP BY k ORDER BY COUNT(*) LIMIT 3", many,
+                                Engine::Vector, 1),
+             std::string("k\n0\n2919\n838\n"));
+}
+
+TEST_CASE("engines: ORDER BY with LIMIT keeps few rows in memory") {
+    std::string data;
+    for (int i = 0; i < 50000; ++i) {
+        data += "{\"i\":" + std::to_string(i) + "}\n"; // ascending: DESC never rejects early
+    }
+    const auto plan = vex::exec::make_plan(
+        vex::query::parse("SELECT i FROM 'd.jsonl' ORDER BY i DESC LIMIT 5"));
+    vex::exec::Partial partial;
+    vex::exec::scan_vector(plan, data, partial);
+    CHECK(partial.rows.size() < 2000);
+    CHECK_EQ(partial.stats.matched, std::uint64_t{50000});
+}
+
 TEST_CASE("engines: split_lines makes line-aligned, covering chunks") {
     using vex::exec::split_lines;
     CHECK(split_lines("", 4).empty());
