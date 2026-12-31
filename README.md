@@ -15,15 +15,69 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
-**vex** is a C++20 command-line tool that queries gigabytes of raw logs, JSONL, CSV or binary
-telemetry with **SQL**, straight from disk, without loading anything into a database.
-It scans at ripgrep speed and summarizes like DuckDB.
+**SQL on raw log files, without importing them.** vex is a single executable that queries
+gigabytes of JSONL, CSV, plain text or binary telemetry straight from disk.
+
+```console
+$ vex "SELECT service, COUNT(*) AS errors, MAX(latency_ms) AS slowest
+       FROM 'app_1g.jsonl' WHERE level = 'ERROR'
+       GROUP BY service ORDER BY errors DESC LIMIT 3"
+service  errors  slowest
+-------  ------  -------
+notify    85692  4999.95
+storage   85431     5000
+billing   85415  4999.98
+(3 rows)
+```
+
+That is 7.6 million lines in 0.2 s on two cores. On a 16-thread Windows 11 machine, the same
+kind of query over a 5 GB file takes 0.6 to 0.7 s with the file in memory.
+
+## Install
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/cagatay005/vex/main/install.ps1 | iex
+```
+
+**Linux** (x86-64)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cagatay005/vex/main/install.sh | sh
+```
+
+The scripts download the latest release, check its SHA-256 and copy one file; no
+administrator rights are needed. You can also [download it yourself](#download) or
+[build it](#building).
+
+## Three things to try
+
+```sh
+# many JSONL files at once
+vex "SELECT level, COUNT(*) FROM 'logs/*.jsonl' GROUP BY level"
+
+# CSV by its column names, also with ; from Excel
+vex "SELECT city, SUM(amount) AS total FROM 'sales.csv' GROUP BY city ORDER BY total DESC"
+
+# a pipe: '-' is standard input
+zcat app.jsonl.gz | vex "SELECT * FROM '-' WHERE msg =~ 'timeout|reset' LIMIT 10"
+```
+
+## How fast is it?
 
 <p align="center">
-  <img src="docs/assets/windows-query.png" alt="A GROUP BY query over 1 GiB of JSONL in Windows PowerShell: 164 ms, 6.11 GiB/s" width="100%">
-  <br><sub>Windows 11, PowerShell: failing lines in 1 GiB of JSONL (7.56 million lines) counted per service.
-  <b>164 ms</b>, no setup, no index.</sub>
+  <img src="docs/assets/benchmark.svg" alt="1 GiB of raw JSONL, seconds for vex, DuckDB and Polars: errors per service 0.18, 1.34, 1.99; regex 0.17, 1.23, 2.08; top 5 0.53, 1.03, 1.80; distinct users 0.71, 1.12, 1.83; average per level 0.73, 1.18, 1.83" width="100%">
 </p>
+
+All answers were compared and are equal. The times are for a file that is already in memory;
+from disk, the disk sets the pace. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the exact
+queries and the setup, and [bench/engines.py](bench/engines.py) repeats the measurement.
+
+**When to use something else:** if you query the same data again and again, import it into
+[DuckDB](https://duckdb.org). It needs about 2 s for this file and then answers most of these
+queries in under 0.1 s. vex also has no joins, subqueries or window functions, and runs only
+on x86-64.
 
 ## Why vex?
 
@@ -43,8 +97,8 @@ It scans at ripgrep speed and summarizes like DuckDB.
   <img src="docs/assets/pipeline.svg" alt="From 7,564,147 lines to 1,058,959 candidates, 633,808 parsed lines, 256,087 matches and 5 result rows" width="100%">
 </p>
 
-For the query above, **92% of the lines never reach the JSON parser**. The shortcut is
-safe: a JSON string can only be written differently through an escape (such as
+For a query with `level = 'ERROR' AND msg =~ 'ERR_5[0-9]{2}'`, **92% of the lines never
+reach the JSON parser**. The shortcut is safe: a JSON string can only be written differently through an escape (such as
 `\u0045RROR`), and every escape starts with a backslash, so lines that contain a
 backslash are always evaluated in full. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -70,17 +124,6 @@ one block of code:
 2b:  jb     0x36                  ;   yes → state 1 ("E" seen)
 31:  jmp    0xb                   ; otherwise state 0
 ```
-
-## Performance
-
-<p align="center">
-  <img src="docs/assets/benchmark.svg" alt="1 GiB of JSONL: vex, ripgrep and DuckDB times" width="100%">
-</p>
-
-The chart was measured on a 2-core Linux VM. On a 16-thread Windows 11 desktop the same
-1 GiB GROUP BY query takes **164 ms (6.11 GiB/s)** (the screenshot above). The answers of
-all tools were compared with each other and were identical; jq numbers and details:
-[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Download
 
@@ -148,6 +191,12 @@ vex cpu                        # detected SIMD level
 Environment variables: `VEX_ISA=sse2` selects the SIMD level, `VEX_JIT=0` turns the JIT
 off (the DFA interpreter is used instead), `VEX_IO=mmap|read` maps files or reads them in
 blocks (the default is `read` on Windows and `mmap` on Linux).
+
+`--stats` measures the query itself; starting and ending the process are not included:
+
+<p align="center">
+  <img src="docs/assets/windows-query.png" alt="A GROUP BY query over 1 GiB of JSONL in Windows PowerShell with --stats" width="100%">
+</p>
 
 ### grep-style use and error messages
 
@@ -270,7 +319,7 @@ include/vex/   interfaces: io, simd, scan, json, query, regex, jit, exec, util
 src/           implementation and CLI
 tests/         dependency-free test harness, unit and differential tests
 tools/         JSONL and binary telemetry generators, release-notes script
-bench/         line counting, regex engines, query engines, tool comparison
+bench/         line counting, regex engines, query engines, comparisons with other tools
 docs/          query language, architecture, benchmarks, roadmap (Turkish in docs/tr/), README images
 cmake/         MinGW-w64 toolchain file
 ```

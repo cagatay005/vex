@@ -11,7 +11,8 @@ To reproduce:
 
 ```sh
 python3 tools/gen_logs.py --size 1G --out data/app_1g.jsonl
-python3 bench/compare.py data/app_1g.jsonl --runs 3
+python3 bench/engines.py data/app_1g.jsonl            # DuckDB and Polars
+python3 bench/compare.py data/app_1g.jsonl --runs 3   # ripgrep, jq and DuckDB
 ```
 
 ## Windows 11 desktop (16 threads)
@@ -22,6 +23,9 @@ Measured on a real Windows 11 machine, in Windows PowerShell 5.1, with the MinGW
 | query (1 GiB JSONL, 7.56 M lines) | time | throughput |
 |---|---:|---:|
 | `level = 'ERROR' AND msg =~ 'ERR_5[0-9]{2}'` + per-service COUNT/AVG | **164 ms** | 6.11 GiB/s |
+
+This is the time printed by `--stats` in vex 1.0. It ends before the file is unmapped, which
+took a noticeable part of the total time on Windows (see below).
 
 ### 5 GB file: mapping and block reads
 
@@ -41,22 +45,35 @@ With `VEX_IO=mmap`, 1.4.0 is as slow as 1.3.1, except for `COUNT(DISTINCT)`.
 
 ## DuckDB and Polars on raw JSONL
 
-1.05 GiB (8.4 million lines) on the 2-core Linux VM, best of 3. DuckDB 2.0.1 and Polars
-2.2.0 got an explicit schema, and their start-up is not counted. All answers were equal.
+1 GiB (7.56 M lines) on the 2-core Linux VM, best of 3, measured with `bench/engines.py`.
+vex is timed from process start to process end. DuckDB 2.0.1 and Polars 2.2.0 got an explicit
+schema, and loading the libraries is not counted. All answers were equal.
 
-| query | vex 1.4.0 | DuckDB | Polars |
-|---|---:|---:|---:|
-| `level = 'ERROR'` + per-service COUNT/MAX | **0.21 s** | 1.36 s | 2.41 s |
-| `msg =~ 'ERR_50[0-9]'` count | **0.21 s** | 1.55 s | 2.57 s |
-| top 5 by `latency_ms` | **0.56 s** | 1.09 s | 2.16 s |
-| `COUNT(DISTINCT user_id)` | **0.72 s** | 1.20 s | 2.36 s |
-| per-level AVG | **0.86 s** | 1.35 s | 2.43 s |
+| query | vex 1.4.0 | DuckDB | Polars | DuckDB table |
+|---|---:|---:|---:|---:|
+| errors per service | **0.18 s** | 1.34 s | 1.99 s | 0.06 s |
+| regex count | **0.17 s** | 1.23 s | 2.08 s | 0.18 s |
+| top 5 slowest | **0.53 s** | 1.03 s | 1.80 s | 0.002 s |
+| distinct users | **0.71 s** | 1.12 s | 1.83 s | 0.05 s |
+| average per level | **0.73 s** | 1.18 s | 1.83 s | 0.07 s |
 
-If the data is queried many times, importing it first is the better choice: DuckDB needs
-about 2.3 s to load this file into a table and then answers most of these queries in 3 to
-80 ms.
+The last column is DuckDB after importing the file into a table, which took 2.1 s. For
+repeated queries on the same data that is the better choice.
 
-## 1 GiB JSONL (7.56 M lines)
+```sql
+-- errors per service
+SELECT service, COUNT(*), MAX(latency_ms) FROM logs WHERE level = 'ERROR' GROUP BY service
+-- regex count; in DuckDB: regexp_matches(msg, 'ERR_50[0-9]')
+SELECT COUNT(*) FROM logs WHERE msg =~ 'ERR_50[0-9]'
+-- top 5 slowest
+SELECT latency_ms FROM logs ORDER BY latency_ms DESC LIMIT 5
+-- distinct users
+SELECT COUNT(DISTINCT user_id) FROM logs
+-- average per level
+SELECT level, AVG(latency_ms) FROM logs GROUP BY level
+```
+
+## ripgrep and DuckDB, 1 GiB JSONL (vex 1.0)
 
 | question | vex | ripgrep 14.1 | DuckDB 2.0 `read_json_auto` |
 |---|---:|---:|---:|
@@ -64,7 +81,7 @@ about 2.3 s to load this file into a table and then answers most of these querie
 | number of `msg =~ 'ERR_(5[0-9]+\|1337) time'` matches | 0.247 s | **0.205 s** | 1.365 s |
 | per-service COUNT + AVG for `status >= 500` | **0.578 s** | — | 1.424 s |
 
-## 256 MiB JSONL (1.89 M lines), with jq
+## 256 MiB JSONL (1.89 M lines), with jq (vex 1.0)
 
 jq was measured with a single run.
 

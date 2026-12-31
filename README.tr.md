@@ -15,15 +15,70 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-blue" alt="Lisans: MIT"></a>
 </p>
 
-**vex**, gigabaytlarca ham log, JSONL, CSV veya ikili telemetri dosyasını hiçbir veritabanına
-yüklemeden doğrudan diskten **SQL** ile sorgulayan bir C++20 komut satırı aracıdır.
-ripgrep hızında tarar, DuckDB gibi özetler.
+**Ham log dosyalarında SQL, içeri aktarmadan.** vex, gigabaytlarca JSONL, CSV, düz metin
+veya ikili telemetri dosyasını doğrudan diskten sorgulayan tek dosyalık bir programdır.
+
+```console
+$ vex "SELECT service, COUNT(*) AS errors, MAX(latency_ms) AS slowest
+       FROM 'app_1g.jsonl' WHERE level = 'ERROR'
+       GROUP BY service ORDER BY errors DESC LIMIT 3"
+service  errors  slowest
+-------  ------  -------
+notify    85692  4999.95
+storage   85431     5000
+billing   85415  4999.98
+(3 rows)
+```
+
+Bu sorgu iki çekirdekte 7,6 milyon satırı 0,2 saniyede tarıyor. 16 iş parçacıklı bir Windows
+11 bilgisayarında 5 GB'lık dosyada benzer bir sorgu, dosya bellekteyken 0,6-0,7 saniye sürüyor.
+
+## Kurulum
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/cagatay005/vex/main/install.ps1 | iex
+```
+
+**Linux** (x86-64)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cagatay005/vex/main/install.sh | sh
+```
+
+Betikler son sürümü indirir, SHA-256 özetini doğrular ve tek dosya kopyalar; yönetici izni
+gerekmez. İstersen [kendin indirebilir](https://github.com/cagatay005/vex/releases/latest) ya da
+[kaynaktan derleyebilirsin](#kaynaktan-derleme).
+
+## Denenecek üç şey
+
+```sh
+# birçok JSONL dosyası birden
+vex "SELECT level, COUNT(*) FROM 'logs/*.jsonl' GROUP BY level"
+
+# sütun adlarıyla CSV; Excel'in ; ayraçlı dosyaları da olur
+vex "SELECT city, SUM(amount) AS total FROM 'sales.csv' GROUP BY city ORDER BY total DESC"
+
+# boru: '-' standart girdidir
+zcat app.jsonl.gz | vex "SELECT * FROM '-' WHERE msg =~ 'timeout|reset' LIMIT 10"
+```
+
+## Ne kadar hızlı?
 
 <p align="center">
-  <img src="docs/assets/windows-query.png" alt="Windows PowerShell'de 1 GiB JSONL üzerinde GROUP BY sorgusu: 164 ms, 6.11 GiB/s" width="100%">
-  <br><sub>Windows 11, PowerShell: 1 GiB, 7,56 milyon satırlık JSONL'de hata veren satırlar servis bazında sayılıyor.
-  <b>164 ms</b>, kurulum yok, indeks yok.</sub>
+  <img src="docs/assets/benchmark.tr.svg" alt="1 GiB ham JSONL, vex, DuckDB ve Polars için saniye: servis başına hata 0,18, 1,34, 1,99; regex 0,17, 1,23, 2,08; ilk 5 0,53, 1,03, 1,80; farklı kullanıcı 0,71, 1,12, 1,83; seviye ortalaması 0,73, 1,18, 1,83" width="100%">
 </p>
+
+Bütün cevaplar karşılaştırıldı ve aynı çıktı. Süreler dosya bellekteyken ölçüldü; diskten
+okunurken hızı disk belirler. Sorguların tam hali ve ortam
+[docs/tr/BENCHMARKS.md](docs/tr/BENCHMARKS.md) içinde; ölçümü
+[bench/engines.py](bench/engines.py) ile tekrarlayabilirsin.
+
+**Ne zaman başka araç kullanmalı:** Aynı veriyi defalarca sorgulayacaksan
+[DuckDB](https://duckdb.org)'ye aktar. Bu dosyayı yaklaşık 2 saniyede alır, sonra bu
+sorguların çoğunu 0,1 saniyenin altında cevaplar. vex'te ayrıca join, alt sorgu ve pencere
+fonksiyonu yok ve yalnızca x86-64'te çalışır.
 
 ## Neden vex?
 
@@ -43,8 +98,8 @@ ripgrep hızında tarar, DuckDB gibi özetler.
   <img src="docs/assets/pipeline.tr.svg" alt="7.564.147 satırdan 1.058.959 aday, 633.808 ayrıştırılan satır, 256.087 eşleşme ve 5 sonuç satırı" width="100%">
 </p>
 
-Yukarıdaki sorguda satırların **%92'si JSON ayrıştırıcısına hiç girmiyor**. Bu kısayol
-güvenli: JSON'da bir metin değeri ancak kaçış karakteriyle (`\u0045RROR` gibi) farklı
+`level = 'ERROR' AND msg =~ 'ERR_5[0-9]{2}'` koşullu bir sorguda satırların **%92'si JSON
+ayrıştırıcısına hiç girmiyor**. Bu kısayol güvenli: JSON'da bir metin değeri ancak kaçış karakteriyle (`\u0045RROR` gibi) farklı
 yazılabilir ve her kaçış ters bölüyle başlar. Bu yüzden ters bölü içeren satırlar her
 zaman tam olarak değerlendirilir. Ayrıntılar: [docs/tr/ARCHITECTURE.md](docs/tr/ARCHITECTURE.md).
 
@@ -70,17 +125,6 @@ bloğudur:
 2b:  jb     0x36                  ;   evet → durum 1 ("E" görüldü)
 31:  jmp    0xb                   ; değilse durum 0
 ```
-
-## Performans
-
-<p align="center">
-  <img src="docs/assets/benchmark.tr.svg" alt="1 GiB JSONL: vex, ripgrep ve DuckDB süreleri" width="100%">
-</p>
-
-Grafik 2 çekirdekli bir Linux VM'de ölçüldü. 16 iş parçacıklı bir Windows 11 masaüstünde
-aynı 1 GiB GROUP BY sorgusu **164 ms (6,11 GiB/s)** sürüyor (yukarıdaki ekran görüntüsü).
-Bütün araçların cevapları birbiriyle karşılaştırıldı ve aynı çıktı; jq ölçümleri ve
-ayrıntılar: [docs/tr/BENCHMARKS.md](docs/tr/BENCHMARKS.md).
 
 ## İndir
 
@@ -148,6 +192,12 @@ vex cpu                        # algılanan SIMD seviyesi
 Ortam değişkenleri: `VEX_ISA=sse2` SIMD seviyesini seçer, `VEX_JIT=0` JIT'i kapatır
 (DFA yorumlayıcısı kullanılır), `VEX_IO=mmap|read` dosyaları haritalar ya da bloklar
 halinde okur (varsayılan Windows'ta `read`, Linux'ta `mmap`).
+
+`--stats` yalnızca sorguyu ölçer; programın açılışı ve kapanışı dahil değildir:
+
+<p align="center">
+  <img src="docs/assets/windows-query.png" alt="Windows PowerShell'de 1 GiB JSONL üzerinde --stats ile GROUP BY sorgusu" width="100%">
+</p>
 
 ### grep gibi kullanım ve hata mesajları
 

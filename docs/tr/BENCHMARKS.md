@@ -12,7 +12,8 @@ Yeniden üretmek için:
 
 ```sh
 python3 tools/gen_logs.py --size 1G --out data/app_1g.jsonl
-python3 bench/compare.py data/app_1g.jsonl --runs 3
+python3 bench/engines.py data/app_1g.jsonl            # DuckDB ve Polars
+python3 bench/compare.py data/app_1g.jsonl --runs 3   # ripgrep, jq ve DuckDB
 ```
 
 ## Windows 11 masaüstü (16 iş parçacığı)
@@ -23,6 +24,9 @@ Gerçek bir Windows 11 makinesinde, Windows PowerShell 5.1 içinde, MinGW ile de
 | sorgu (1 GiB JSONL, 7,56 milyon satır) | süre | hız |
 |---|---:|---:|
 | `level = 'ERROR' AND msg =~ 'ERR_5[0-9]{2}'` + servis bazında COUNT/AVG | **164 ms** | 6,11 GiB/s |
+
+Bu, vex 1.0'da `--stats` ile yazılan süredir. Dosyanın haritası kaldırılmadan önce biter; bu iş
+Windows'ta toplam sürenin önemli bir bölümünü alıyordu (aşağıya bakın).
 
 ### 5 GB dosya: haritalama ve blok okuma
 
@@ -43,21 +47,23 @@ iyisi, programın başından kapanmasına kadar. vex 1.3.1 dosyayı haritalar; 1
 
 ## Ham JSONL'de DuckDB ve Polars
 
-1,05 GiB (8,4 milyon satır), 2 çekirdekli Linux sanal makinesi, 3 denemenin en iyisi. DuckDB
-2.0.1 ve Polars 2.2.0'a şema elle verildi, açılış süreleri sayılmadı. Cevapların hepsi aynıydı.
+1 GiB (7,56 milyon satır), 2 çekirdekli Linux VM, 3 denemenin en iyisi, `bench/engines.py` ile
+ölçüldü. vex'in süresi programın başından kapanmasına kadardır. DuckDB 2.0.1 ve Polars 2.2.0'a
+şema elle verildi, kütüphane yükleme süresi sayılmadı. Cevapların hepsi aynıydı.
 
-| sorgu | vex 1.4.0 | DuckDB | Polars |
-|---|---:|---:|---:|
-| `level = 'ERROR'` + servis başına COUNT/MAX | **0,21 sn** | 1,36 sn | 2,41 sn |
-| `msg =~ 'ERR_50[0-9]'` sayısı | **0,21 sn** | 1,55 sn | 2,57 sn |
-| `latency_ms`'e göre ilk 5 | **0,56 sn** | 1,09 sn | 2,16 sn |
-| `COUNT(DISTINCT user_id)` | **0,72 sn** | 1,20 sn | 2,36 sn |
-| seviye başına AVG | **0,86 sn** | 1,35 sn | 2,43 sn |
+| sorgu | vex 1.4.0 | DuckDB | Polars | DuckDB tablosu |
+|---|---:|---:|---:|---:|
+| servis başına hata | **0,18 s** | 1,34 s | 1,99 s | 0,06 s |
+| regex sayısı | **0,17 s** | 1,23 s | 2,08 s | 0,18 s |
+| en yavaş 5 istek | **0,53 s** | 1,03 s | 1,80 s | 0,002 s |
+| farklı kullanıcı | **0,71 s** | 1,12 s | 1,83 s | 0,05 s |
+| seviye ortalaması | **0,73 s** | 1,18 s | 1,83 s | 0,07 s |
 
-Aynı veri defalarca sorgulanacaksa önce içeri aktarmak daha doğrudur: DuckDB bu dosyayı
-yaklaşık 2,3 saniyede tabloya alır, sonra bu sorguların çoğunu 3-80 ms'de cevaplar.
+Son sütun, dosya önce bir DuckDB tablosuna aktarıldıktan sonraki süredir; aktarma 2,1 saniye
+sürdü. Aynı veri defalarca sorgulanacaksa doğru seçim budur. Sorguların tam hali
+[İngilizce sayfada](../BENCHMARKS.md#duckdb-and-polars-on-raw-jsonl).
 
-## 1 GiB JSONL (7,56 milyon satır)
+## ripgrep ve DuckDB, 1 GiB JSONL (vex 1.0)
 
 | soru | vex | ripgrep 14.1 | DuckDB 2.0 `read_json_auto` |
 |---|---:|---:|---:|
@@ -65,7 +71,7 @@ yaklaşık 2,3 saniyede tabloya alır, sonra bu sorguların çoğunu 3-80 ms'de 
 | `msg =~ 'ERR_(5[0-9]+\|1337) time'` sayısı | 0,247 s | **0,205 s** | 1,365 s |
 | `status >= 500` için servis bazında COUNT + AVG | **0,578 s** | — | 1,424 s |
 
-## 256 MiB JSONL (1,89 milyon satır), jq dahil
+## 256 MiB JSONL (1,89 milyon satır), jq dahil (vex 1.0)
 
 jq tek deneme ile ölçüldü.
 

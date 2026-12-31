@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 484" width="900" height="484" role="img" aria-labelledby="t d">
-  <title id="t">1 GiB JSONL üzerinde süreler</title>
-  <desc id="d">Saniye, düşük daha iyi. level = ERROR sayımı: vex 0,184, ripgrep 0,254, DuckDB 1,162. Regex sayımı: vex 0,247, ripgrep 0,205, DuckDB 1,365. Servis bazında COUNT ve AVG: vex 0,578, ripgrep desteklemiyor, DuckDB 1,424.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 656" width="900" height="656" role="img" aria-labelledby="t d">
+  <title id="t">1 GiB ham JSONL: aynı cevaplar, farklı süreler</title>
+  <desc id="d">Saniye, düşük daha iyi · 7,56 milyon satır · 2 çekirdek · sıcak önbellek · 3 denemenin en iyisi. servis başına hata: vex 0,18, DuckDB 1,34, Polars 1,99; regex: vex 0,17, DuckDB 1,23, Polars 2,08; en yavaş 5: vex 0,53, DuckDB 1,03, Polars 1,80; farklı kullanıcı: vex 0,71, DuckDB 1,12, Polars 1,83; seviye ortalaması: vex 0,73, DuckDB 1,18, Polars 1,83.</desc>
   <style>
     .h { font: 700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f0f4fb; }
     .s { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #8b98ad; }
@@ -11,42 +11,61 @@
     .lg { font: 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #c9d4e5; }
     .tk { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #6e7b91; }
   </style>
-  <rect width="900" height="484" rx="14" fill="#10151c"/>
-  <text class="h" x="32" y="46">1 GiB JSONL, aynı cevap, farklı süre</text>
+  <rect width="900" height="656" rx="14" fill="#10151c"/>
+  <text class="h" x="32" y="46">1 GiB ham JSONL: aynı cevaplar, farklı süreler</text>
   <text class="s" x="32" y="72">Saniye, düşük daha iyi · 7,56 milyon satır · 2 çekirdek · sıcak önbellek · 3 denemenin en iyisi</text>
-  <rect x="32" y="90" width="14" height="14" rx="3" fill="#338ced"/><text class="lg" x="54" y="102">vex</text>
-  <rect x="106.8" y="90" width="14" height="14" rx="3" fill="#e76624"/><text class="lg" x="128.8" y="102">ripgrep 14.1</text>
-  <rect x="250.0" y="90" width="14" height="14" rx="3" fill="#00a888"/><text class="lg" x="272.0" y="102">DuckDB 2.0 read_json_auto</text>
-  <line x1="250.0" y1="120" x2="250.0" y2="404" stroke="#222b3a" stroke-width="1"/>
-  <text class="tk" x="250.0" y="424" text-anchor="middle">0 s</text>
-  <line x1="436.7" y1="120" x2="436.7" y2="404" stroke="#222b3a" stroke-width="1"/>
-  <text class="tk" x="436.7" y="424" text-anchor="middle">0,5 s</text>
-  <line x1="623.3" y1="120" x2="623.3" y2="404" stroke="#222b3a" stroke-width="1"/>
-  <text class="tk" x="623.3" y="424" text-anchor="middle">1 s</text>
-  <line x1="810.0" y1="120" x2="810.0" y2="404" stroke="#222b3a" stroke-width="1"/>
-  <text class="tk" x="810.0" y="424" text-anchor="middle">1,5 s</text>
-  <text class="g" x="32" y="158">level = 'ERROR'</text>
-  <text class="s" x="32" y="180">satır sayısı</text>
-  <rect x="250" y="128" width="68.7" height="22" rx="4" fill="#338ced"/>
-  <text class="v" x="326.7" y="144">0,184</text>
-  <rect x="250" y="152" width="94.8" height="22" rx="4" fill="#e76624"/>
-  <text class="v" x="352.8" y="168">0,254</text>
-  <rect x="250" y="176" width="433.8" height="22" rx="4" fill="#00a888"/>
-  <text class="v" x="691.8" y="192">1,162</text>
-  <text class="g" x="32" y="258">msg =~ regex</text>
-  <text class="s" x="32" y="280">eşleşme sayısı</text>
-  <rect x="250" y="228" width="92.2" height="22" rx="4" fill="#338ced"/>
-  <text class="v" x="350.2" y="244">0,247</text>
-  <rect x="250" y="252" width="76.5" height="22" rx="4" fill="#e76624"/>
-  <text class="v" x="334.5" y="268">0,205</text>
-  <rect x="250" y="276" width="509.6" height="22" rx="4" fill="#00a888"/>
-  <text class="v" x="767.6" y="292">1,365</text>
-  <text class="g" x="32" y="358">servis bazında</text>
-  <text class="s" x="32" y="380">COUNT + AVG</text>
-  <rect x="250" y="328" width="215.8" height="22" rx="4" fill="#338ced"/>
-  <text class="v" x="473.8" y="344">0,578</text>
-  <text class="na" x="258" y="368">desteklemiyor</text>
-  <rect x="250" y="376" width="531.6" height="22" rx="4" fill="#00a888"/>
-  <text class="v" x="789.6" y="392">1,424</text>
-  <text class="s" x="32" y="464">ripgrep yalnızca metin arar; vex aynı soruyu JSON alan anlamıyla cevaplar. Ayrıntılar: docs/BENCHMARKS.md</text>
+  <rect x="32" y="90" width="14" height="14" rx="3" fill="#338ced"/><text class="lg" x="54" y="102">vex 1.4</text>
+  <rect x="124" y="90" width="14" height="14" rx="3" fill="#00a888"/><text class="lg" x="146" y="102">DuckDB 2.0</text>
+  <rect x="240" y="90" width="14" height="14" rx="3" fill="#e76624"/><text class="lg" x="262" y="102">Polars 2.2</text>
+  <line x1="250.0" y1="120" x2="250.0" y2="580" stroke="#222b3a" stroke-width="1"/>
+  <text class="tk" x="250.0" y="600" text-anchor="middle">0 s</text>
+  <line x1="385.0" y1="120" x2="385.0" y2="580" stroke="#222b3a" stroke-width="1"/>
+  <text class="tk" x="385.0" y="600" text-anchor="middle">0,5 s</text>
+  <line x1="520.0" y1="120" x2="520.0" y2="580" stroke="#222b3a" stroke-width="1"/>
+  <text class="tk" x="520.0" y="600" text-anchor="middle">1 s</text>
+  <line x1="655.0" y1="120" x2="655.0" y2="580" stroke="#222b3a" stroke-width="1"/>
+  <text class="tk" x="655.0" y="600" text-anchor="middle">1,5 s</text>
+  <line x1="790.0" y1="120" x2="790.0" y2="580" stroke="#222b3a" stroke-width="1"/>
+  <text class="tk" x="790.0" y="600" text-anchor="middle">2 s</text>
+  <text class="g" x="32" y="158">servis başına hata</text>
+  <text class="s" x="32" y="180">WHERE + GROUP BY</text>
+  <rect x="250" y="128" width="48.6" height="22" rx="4" fill="#338ced"/>
+  <text class="v" x="306.6" y="144">0,18</text>
+  <rect x="250" y="152" width="361.8" height="22" rx="4" fill="#00a888"/>
+  <text class="v" x="619.8" y="168">1,34</text>
+  <rect x="250" y="176" width="537.3" height="22" rx="4" fill="#e76624"/>
+  <text class="v" x="795.3" y="192">1,99</text>
+  <text class="g" x="32" y="250">regex</text>
+  <text class="s" x="32" y="272">ERR_50[0-9] sayısı</text>
+  <rect x="250" y="220" width="45.9" height="22" rx="4" fill="#338ced"/>
+  <text class="v" x="303.9" y="236">0,17</text>
+  <rect x="250" y="244" width="332.1" height="22" rx="4" fill="#00a888"/>
+  <text class="v" x="590.1" y="260">1,23</text>
+  <rect x="250" y="268" width="561.6" height="22" rx="4" fill="#e76624"/>
+  <text class="v" x="819.6" y="284">2,08</text>
+  <text class="g" x="32" y="342">en yavaş 5</text>
+  <text class="s" x="32" y="364">ORDER BY + LIMIT</text>
+  <rect x="250" y="312" width="143.1" height="22" rx="4" fill="#338ced"/>
+  <text class="v" x="401.1" y="328">0,53</text>
+  <rect x="250" y="336" width="278.1" height="22" rx="4" fill="#00a888"/>
+  <text class="v" x="536.1" y="352">1,03</text>
+  <rect x="250" y="360" width="486.0" height="22" rx="4" fill="#e76624"/>
+  <text class="v" x="744.0" y="376">1,80</text>
+  <text class="g" x="32" y="434">farklı kullanıcı</text>
+  <text class="s" x="32" y="456">COUNT(DISTINCT x)</text>
+  <rect x="250" y="404" width="191.7" height="22" rx="4" fill="#338ced"/>
+  <text class="v" x="449.7" y="420">0,71</text>
+  <rect x="250" y="428" width="302.4" height="22" rx="4" fill="#00a888"/>
+  <text class="v" x="560.4" y="444">1,12</text>
+  <rect x="250" y="452" width="494.1" height="22" rx="4" fill="#e76624"/>
+  <text class="v" x="752.1" y="468">1,83</text>
+  <text class="g" x="32" y="526">seviye ortalaması</text>
+  <text class="s" x="32" y="548">her satırı okur</text>
+  <rect x="250" y="496" width="197.1" height="22" rx="4" fill="#338ced"/>
+  <text class="v" x="455.1" y="512">0,73</text>
+  <rect x="250" y="520" width="318.6" height="22" rx="4" fill="#00a888"/>
+  <text class="v" x="576.6" y="536">1,18</text>
+  <rect x="250" y="544" width="494.1" height="22" rx="4" fill="#e76624"/>
+  <text class="v" x="752.1" y="560">1,83</text>
+  <text class="s" x="32" y="636">Tekrarlanan sorgular için önce DuckDB'ye aktarmak daha hızlıdır. Tekrarlamak için: bench/engines.py</text>
 </svg>
