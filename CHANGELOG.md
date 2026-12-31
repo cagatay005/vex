@@ -4,6 +4,21 @@ All notable changes to vex are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-31
+
+### Added
+- Text functions: `lower(x)`, `upper(x)`, `length(x)` and `substr(x, start, length)`. They
+  work on UTF-8 characters and can be used anywhere in a query.
+- `OFFSET n` skips result rows, usually after `LIMIT`.
+- `VEX_IO=mmap|read` chooses how files are read.
+
+### Changed
+- On Windows, files are read in blocks with `ReadFile` instead of being mapped. Queries on
+  a 5 GB file took 1.6 to 2.3 times less time on a 16-thread Windows 11 machine, for
+  example 0.63 s instead of 1.43 s. CSV files are still mapped.
+- `COUNT(DISTINCT x)` is faster and needs less memory: 0.7 s instead of 1.5 s for 8.4
+  million rows on two cores.
+
 ## [1.3.1] - 2026-12-31
 
 ### Fixed
@@ -110,6 +125,7 @@ First release.
 - Output as a table, CSV, JSON or JSONL; `vex explain`, `vex count` and `--stats`.
 - Linux and Windows (MSVC and MinGW) builds with CI, sanitizers and differential tests.
 
+[1.4.0]: https://github.com/cagatay005/vex/releases/tag/v1.4.0
 [1.3.1]: https://github.com/cagatay005/vex/releases/tag/v1.3.1
 [1.3.0]: https://github.com/cagatay005/vex/releases/tag/v1.3.0
 [1.2.0]: https://github.com/cagatay005/vex/releases/tag/v1.2.0

@@ -12,6 +12,7 @@ FROM 'dosya' [FORMAT jsonl|csv|tsv|lines|binary] [SCHEMA 'şema-dosyası']
 [HAVING koşul]
 [ORDER BY ifade [ASC|DESC] , ...]
 [LIMIT n]
+[OFFSET n]
 ```
 
 Anahtar kelimeler büyük/küçük harf duyarsızdır. `--` ile başlayan kısım satır sonuna
@@ -99,6 +100,23 @@ sorgu başında bir kez derlenir.
 - Regex, LIKE ve CONTAINS sayı ve mantıksal değerleri metin biçimleri üzerinden test
   eder (`status =~ '^5'`).
 
+## Fonksiyonlar
+
+| fonksiyon | sonuç |
+|---|---|
+| `lower(x)`, `upper(x)` | `x`'in küçük / büyük harfli hali |
+| `length(x)` | karakter sayısı |
+| `substr(x, başlangıç)`, `substr(x, başlangıç, uzunluk)` | `x`'in bir bölümü; ilk karakter 1'dir, eksi başlangıç sondan sayar (`-1` son karakter). `substring` de aynıdır |
+
+UTF-8 karakterleriyle çalışırlar. Sayılar ve mantıksal değerler metin biçimleriyle
+kullanılır, NULL verilirse NULL döner. Harf fonksiyonları Latin, temel Yunan ve Kiril
+harflerini dil kuralı uygulamadan çevirir: `lower('I')` `i`, `lower('İ')` `i`, `upper('ı')`
+`I`, `upper('i')` de `I` verir (Türkçe kuralı değil). `length` adlı bir alan çalışmaya devam
+eder; yalnızca `length(` fonksiyondur.
+
+`WHERE lower(level) = 'error'` her satırı ayrıştırmak zorundadır. `level =~ '(?i)^error$'`
+aynı satırları verir ve daha hızlıdır.
+
 ## Aggregate'ler
 
 | fonksiyon | sonuç |
@@ -133,6 +151,9 @@ sorgu başında bir kez derlenir.
 
 Sıralama kararlıdır. NULL'lar her iki yönde de sona gider. Türler arası sıra: false <
 true < sayılar < metinler. `LIMIT` varsa bellekte yalnızca en iyi satırlar tutulur. `ORDER BY` yoksa `LIMIT`'e ulaşıldığında tarama durur.
+
+`OFFSET n` sonucun ilk `n` satırını atlar; `LIMIT 10 OFFSET 20` 21-30. satırları verir.
+Atlanan satırların yine de bulunması gerekir.
 
 ## Düzenli ifadeler
 

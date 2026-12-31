@@ -81,7 +81,13 @@ command.
 - [x] Standard input and pipes, read in blocks
 - [x] CSV and TSV
 
+## Stage 13: Speed on Windows (1.4)
+- [x] Block reads with `ReadFile` instead of mapping
+- [x] Flat tables for `COUNT(DISTINCT x)`
+- [x] `lower()`, `upper()`, `length()`, `substr()`, `OFFSET`
+
 ## Ideas for later
-- Scalar functions such as `lower()`, `substr()`
+- Less memory for `GROUP BY` with millions of groups
+- Block reads for CSV files without quotes
 - Teddy-like SIMD multi-literal search for prefilters with several literals
 - AArch64 (NEON) kernels and JIT

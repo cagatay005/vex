@@ -29,7 +29,7 @@ ripgrep hızında tarar, DuckDB gibi özetler.
 
 | özellik | ne yapar |
 |---|---|
-| **Sıfır kurulum** | Dosya `mmap` ile belleğe haritalanır. İçe aktarma, şema tanımı ve indeks gerekmez; `vex.exe` tek dosya. |
+| **Sıfır kurulum** | Dosya olduğu yerde, doğrudan diskten sorgulanır. İçe aktarma, şema tanımı ve indeks gerekmez; `vex.exe` tek dosya. |
 | **Önce metin, sonra JSON** | `level = 'ERROR'` koşulundaki `ERROR` tüm dosyada AVX2 ile aranır; isabetsiz satırlar hiç ayrıştırılmaz. |
 | **Tembel ayrıştırma** | Satırın yalnızca sorgunun istediği alanları okunur, son alan bulununca ayrıştırma durur. |
 | **JIT regex** | `msg =~ 'ERR_5[0-9]{2}'` deseni NFA → DFA → **x86-64 makine kodu** olarak derlenip çalıştırılır. |
@@ -184,6 +184,10 @@ vex "SELECT city, SUM(amount) AS total FROM 'sales.csv' GROUP BY city ORDER BY t
 
 # boru: '-' standart girdidir
 curl.exe -s https://example.com/app.jsonl | vex "SELECT level, COUNT(*) FROM '-' GROUP BY level"
+
+# metin fonksiyonları ve sonucun ikinci sayfası
+vex "SELECT substr(ts, 1, 13) AS hour, COUNT(*) FROM 'app.jsonl' WHERE lower(service) = 'auth'
+     GROUP BY substr(ts, 1, 13) ORDER BY hour LIMIT 24 OFFSET 24"
 
 # düz metin loglar: tek alan `line`
 vex "SELECT COUNT(*) FROM 'access.log' WHERE line =~ ' 5[0-9][0-9] '"

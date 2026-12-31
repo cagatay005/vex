@@ -81,7 +81,13 @@ Her aşama küçük ve test edilmiş commit'lerle ilerledi. Her aşamanın sonun
 - [x] Bloklar halinde okunan standart girdi ve borular
 - [x] CSV ve TSV
 
+## Aşama 13: Windows'ta hız (1.4)
+- [x] Haritalama yerine `ReadFile` ile blok okuma
+- [x] `COUNT(DISTINCT x)` için bitişik tablolar
+- [x] `lower()`, `upper()`, `length()`, `substr()`, `OFFSET`
+
 ## Sonrası için fikirler
-- `lower()`, `substr()` gibi skaler fonksiyonlar
+- Milyonlarca gruplu `GROUP BY` için daha az bellek
+- Tırnaksız CSV dosyalarında blok okuma
 - Çok literalli ön filtre için Teddy benzeri SIMD çoklu arama
 - AArch64 (NEON) çekirdekleri ve JIT

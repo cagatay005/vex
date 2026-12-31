@@ -29,7 +29,7 @@ It scans at ripgrep speed and summarizes like DuckDB.
 
 | feature | what it does |
 |---|---|
-| **Zero setup** | The file is memory-mapped with `mmap`. No import, no schema, no index; `vex.exe` is a single file. |
+| **Zero setup** | The file is queried where it is, straight from disk. No import, no schema, no index; `vex.exe` is a single file. |
 | **Text first, JSON second** | The `ERROR` in `level = 'ERROR'` is searched across the whole file with AVX2; lines without a hit are never parsed. |
 | **Lazy parsing** | Only the fields the query needs are read, and parsing stops once the last one is found. |
 | **JIT regex** | `msg =~ 'ERR_5[0-9]{2}'` is compiled NFA → DFA → **x86-64 machine code** and run directly. |
@@ -184,6 +184,10 @@ vex "SELECT city, SUM(amount) AS total FROM 'sales.csv' GROUP BY city ORDER BY t
 
 # a pipe: '-' is standard input
 curl.exe -s https://example.com/app.jsonl | vex "SELECT level, COUNT(*) FROM '-' GROUP BY level"
+
+# text functions, and the second page of a result
+vex "SELECT substr(ts, 1, 13) AS hour, COUNT(*) FROM 'app.jsonl' WHERE lower(service) = 'auth'
+     GROUP BY substr(ts, 1, 13) ORDER BY hour LIMIT 24 OFFSET 24"
 
 # plain-text logs: a single field called `line`
 vex "SELECT COUNT(*) FROM 'access.log' WHERE line =~ ' 5[0-9][0-9] '"

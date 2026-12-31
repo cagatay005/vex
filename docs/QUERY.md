@@ -12,6 +12,7 @@ FROM 'file' [FORMAT jsonl|csv|tsv|lines|binary] [SCHEMA 'schema-file']
 [HAVING condition]
 [ORDER BY expression [ASC|DESC] , ...]
 [LIMIT n]
+[OFFSET n]
 ```
 
 Keywords are case-insensitive. Text after `--` is a comment up to the end of the line.
@@ -94,6 +95,22 @@ compiled once when the query starts.
 - Regex, LIKE and CONTAINS test numbers and booleans through their text form
   (`status =~ '^5'`).
 
+## Functions
+
+| function | result |
+|---|---|
+| `lower(x)`, `upper(x)` | `x` in lower / upper case |
+| `length(x)` | number of characters |
+| `substr(x, start)`, `substr(x, start, length)` | part of `x`; the first character is 1, and a negative `start` counts from the end (`-1` is the last one). `substring` is the same |
+
+They work on UTF-8 characters. Numbers and booleans are used through their text form, and
+NULL gives NULL. The case functions cover Latin, basic Greek and Cyrillic letters without
+language rules: `lower('I')` is `i`, `lower('İ')` is `i` and `upper('ı')` is `I`. A field
+named `length` keeps working; only `length(` is the function.
+
+`WHERE lower(level) = 'error'` has to parse every line. `level =~ '(?i)^error$'` gives the
+same rows and is faster.
+
 ## Aggregates
 
 | function | result |
@@ -128,6 +145,9 @@ compiled once when the query starts.
 
 Sorting is stable. NULLs go last in both directions. Order across types: false < true <
 numbers < strings. With `LIMIT`, only the best rows are kept in memory. Without `ORDER BY`, scanning stops as soon as `LIMIT` is reached.
+
+`OFFSET n` skips the first `n` rows of the result; `LIMIT 10 OFFSET 20` gives rows 21 to 30.
+The skipped rows still have to be found.
 
 ## Regular expressions
 

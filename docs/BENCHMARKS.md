@@ -23,6 +23,39 @@ Measured on a real Windows 11 machine, in Windows PowerShell 5.1, with the MinGW
 |---|---:|---:|
 | `level = 'ERROR' AND msg =~ 'ERR_5[0-9]{2}'` + per-service COUNT/AVG | **164 ms** | 6.11 GiB/s |
 
+### 5 GB file: mapping and block reads
+
+40.4 million lines (5.03 GiB), warm cache, 10 cores / 16 threads, best of 5, from process
+start to process end. vex 1.3.1 maps the file; 1.4.0 reads it with `ReadFile`:
+
+| query | 1.3.1 | 1.4.0 | |
+|---|---:|---:|---:|
+| `level = 'ERROR'` + per-service COUNT/MAX | 1433 ms | **628 ms** | 2.3x |
+| `msg =~ 'ERR_50[0-9]'` count | 1393 ms | **668 ms** | 2.1x |
+| `ORDER BY latency_ms DESC LIMIT 5` | 1703 ms | **944 ms** | 1.8x |
+| `COUNT(DISTINCT user_id)` | 3626 ms | **1223 ms** | 3.0x |
+| per-level AVG (reads every line) | 2026 ms | **1195 ms** | 1.7x |
+| the first query, one thread | 4375 ms | **2798 ms** | 1.6x |
+
+With `VEX_IO=mmap`, 1.4.0 is as slow as 1.3.1, except for `COUNT(DISTINCT)`.
+
+## DuckDB and Polars on raw JSONL
+
+1.05 GiB (8.4 million lines) on the 2-core Linux VM, best of 3. DuckDB 2.0.1 and Polars
+2.2.0 got an explicit schema, and their start-up is not counted. All answers were equal.
+
+| query | vex 1.4.0 | DuckDB | Polars |
+|---|---:|---:|---:|
+| `level = 'ERROR'` + per-service COUNT/MAX | **0.21 s** | 1.36 s | 2.41 s |
+| `msg =~ 'ERR_50[0-9]'` count | **0.21 s** | 1.55 s | 2.57 s |
+| top 5 by `latency_ms` | **0.56 s** | 1.09 s | 2.16 s |
+| `COUNT(DISTINCT user_id)` | **0.72 s** | 1.20 s | 2.36 s |
+| per-level AVG | **0.86 s** | 1.35 s | 2.43 s |
+
+If the data is queried many times, importing it first is the better choice: DuckDB needs
+about 2.3 s to load this file into a table and then answers most of these queries in 3 to
+80 ms.
+
 ## 1 GiB JSONL (7.56 M lines)
 
 | question | vex | ripgrep 14.1 | DuckDB 2.0 `read_json_auto` |
