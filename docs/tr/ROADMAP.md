@@ -77,9 +77,11 @@ Her aşama küçük ve test edilmiş commit'lerle ilerledi. Her aşamanın sonun
 - [x] `IN`, `BETWEEN`, `HAVING`, `DISTINCT`, `COUNT(DISTINCT x)`
 - [x] Tek sorguda birden çok dosya (`'logs/*.jsonl'`)
 
+## Aşama 12: Yeni girdiler (1.3)
+- [x] Bloklar halinde okunan standart girdi ve borular
+- [x] CSV ve TSV
+
 ## Sonrası için fikirler
-- stdin / boru desteği (bloklar halinde okuma)
-- CSV girdi biçimi
 - `lower()`, `substr()` gibi skaler fonksiyonlar
 - Çok literalli ön filtre için Teddy benzeri SIMD çoklu arama
 - AArch64 (NEON) çekirdekleri ve JIT

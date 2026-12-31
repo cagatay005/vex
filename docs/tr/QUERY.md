@@ -6,7 +6,7 @@
 
 ```
 SELECT [DISTINCT] ( * | ifade [AS ad] , ... )
-FROM 'dosya' [FORMAT jsonl|lines|binary] [SCHEMA 'şema-dosyası']
+FROM 'dosya' [FORMAT jsonl|csv|tsv|lines|binary] [SCHEMA 'şema-dosyası']
 [WHERE koşul]
 [GROUP BY ifade , ...]
 [HAVING koşul]
@@ -41,6 +41,9 @@ bir karakterin yerine geçer ve yolun her yerinde kullanılabilir
 Dosyalar yol sırasıyla (bayt sırası; `app-10`, `app-2`'den önce gelir) tek bir dosyaymış
 gibi okunur. Hiçbir dosyayla eşleşmeyen desen hatadır; adı gerçekten desenle aynı olan bir
 dosya varsa o kullanılır. İkili dosya desenlerinde `SCHEMA` açıkça yazılmalıdır.
+
+`FROM '-'` standart girdiyi okur. `FORMAT` aksini söylemedikçe JSONL kabul edilir; ikili
+veri için `SCHEMA` gerekir.
 
 Sayılar double olarak tutulur; double 2^53'e kadar her tamsayıyı tam gösterir. Bunun
 ötesindeki, mutlak değeri 2^64 − 1'e kadar olan tamsayılar (64 bit kimlikler, nanosaniye
@@ -149,6 +152,26 @@ grubun içinde `^`/`$`. Gruplar en fazla 64 seviye iç içe olabilir.
 Motor seçimi otomatiktir. Önce desenin zorunlu literali SIMD ile aranır. Sonra DFA'nın
 x86-64 JIT kodu çalışır; JIT yoksa tablo DFA'sı, DFA çok büyükse (4096 durumdan fazla)
 NFA simülasyonu kullanılır. `vex explain` hangi yolun seçildiğini gösterir.
+
+## CSV
+
+`.csv` ve `.tsv` dosyaları (ya da `FORMAT csv` / `FORMAT tsv`) RFC 4180'e göre okunur:
+
+- İlk kayıt başlıktır. Adlar olduğu gibi kullanılır, gerekirse ters tırnakla
+  (`` `birim fiyat` ``); `user.name` o adlı sütundur. Adsız sütun `column<N>` olur,
+  tekrarlanan adlar `x`, `x_2`, ... olur. Başlıksız dosyalar desteklenmez.
+- Ayraç, başlıkta en çok geçendir: `,` `;` sekme `|`. `FORMAT tsv` her zaman sekme
+  kullanır.
+- Tırnaklı alan ayraç, satır sonu ve tırnak yerine `""` içerebilir; en fazla 1 MiB olabilir.
+- Boş alan NULL'dır, `""` ise boş metin.
+- JSON sayısı olan alan, tırnaklı olsun olmasın sayıdır; `1.50` bu yüzden `1.5` okunur.
+  Kodlar metin kalır: `007`, `12e4` ve 2^64 ile üstündeki tamsayılar. `true` ve `false` da
+  metindir: `'true'` ile karşılaştırın. `12,5` gibi virgüllü ondalıklar da metindir.
+- Başlıktan fazla ya da az alanı olan veya kapanan tırnaktan sonra metin içeren kayıtlar
+  bozuk sayılır: atlanır ve sayılır. Boş satırlar yok sayılır.
+- Birden çok dosyada sütunlar adlarıyla eşleştirilir; bir dosyada olmayan sütun orada
+  NULL'dır. Hiçbir dosyada olmayan sütun hatadır.
+- `SELECT *` bütün sütunları, `_line` ham kaydı verir.
 
 ## İkili şema dosyası
 

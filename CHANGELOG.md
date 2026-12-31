@@ -4,6 +4,21 @@ All notable changes to vex are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-31
+
+### Added
+- Standard input: `FROM '-'` (and `vex count -`) reads from a pipe, for example
+  `zcat app.jsonl.gz | vex "SELECT ... FROM '-'"`. Memory stays bounded, `LIMIT` ends the
+  query without waiting for the producer, and with `-o jsonl` or `-o csv` rows of a live
+  stream (`tail -f`) appear as they arrive.
+- CSV and TSV input. The header names the columns, the delimiter (`,` `;` tab `|`) is
+  detected, and quoted fields may contain delimiters and newlines. Several files may
+  order their columns differently.
+
+### Changed
+- `.csv` and `.tsv` files are read as tables. They used to be plain text with the single
+  field `line`; `FORMAT lines` still does that.
+
 ## [1.2.0] - 2026-12-31
 
 ### Added
@@ -87,6 +102,7 @@ First release.
 - Output as a table, CSV, JSON or JSONL; `vex explain`, `vex count` and `--stats`.
 - Linux and Windows (MSVC and MinGW) builds with CI, sanitizers and differential tests.
 
+[1.3.0]: https://github.com/cagatay005/vex/releases/tag/v1.3.0
 [1.2.0]: https://github.com/cagatay005/vex/releases/tag/v1.2.0
 [1.1.1]: https://github.com/cagatay005/vex/releases/tag/v1.1.1
 [1.1.0]: https://github.com/cagatay005/vex/releases/tag/v1.1.0

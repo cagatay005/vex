@@ -23,9 +23,10 @@ dosya ──► io::MappedFile (mmap) ──► exec::execute ──┤
 
 | modül | sorumluluk |
 |---|---|
-| `io` | Dosyayı salt okunur olarak haritalamak: Linux'ta `mmap` + `madvise`, Windows'ta `CreateFileMapping`; dosya desenleri |
+| `io` | Dosyayı salt okunur olarak haritalamak: Linux'ta `mmap` + `madvise`, Windows'ta `CreateFileMapping`; dosya desenleri; standart girdi |
 | `simd` | Satır sonu sayma/bulma ve alt dizi arama çekirdekleri: skaler (SWAR), SSE2, AVX2; çalışma anında seçim |
 | `scan` | Kopyasız satır gezgini (CRLF desteğiyle) |
+| `csv` | Kayıtlara bölme, başlık ve alan çıkarma |
 | `json` | Tembel alan çıkarıcı, kaçış çözme, hızlı sayı ayrıştırma |
 | `query` | Lexer, recursive-descent parser, AST, konum bilgili hatalar |
 | `regex` | Parser, Thompson NFA, alt küme yapısıyla DFA, zorunlu literal, JIT |
@@ -61,6 +62,23 @@ Sayılar Clinger'ın hızlı yoluyla çevrilir: en fazla 19 basamak, 2^53'e sı�
 ve 22'yi aşmayan bir onluk üs varsa tek bir bölme kesin sonucu verir. Diğer durumlar,
 JSON sayı dilbilgisi kontrol edildikten sonra `std::from_chars`'a gider. `nan`, `inf` ve
 `1e999` sayı kabul edilmez.
+
+## CSV
+
+Tırnaklı alandaki satır sonu kaydı bitirmez; bu yüzden CSV herhangi bir satır sonundan
+kesilemez. `csv::split` kayıt sonlarını bir kez dolaşır: tırnaksız metin `memchr` ile
+atlanır, yalnızca tırnak içeren kayıtlar ayrıştırılır. Bir kaydın nerede bittiği yalnızca
+önceki kaydın sonundan ileriye bakılarak belirlenir; girdi nasıl kesilirse kesilsin aynı
+kayıtlar çıkar. Hiç tırnak içermeyen parçalar JSONL ile aynı satır yollarını kullanır.
+
+Bir değer ham metninden yalnızca `""` yerine `"` geldiğinde farklıdır. Tırnak içermeyen bir
+ön filtre literali bu yüzden kayıtta aynen geçmek zorundadır.
+
+## Standart girdi
+
+`io::StandardInput` ayrı bir iş parçacığında okur. `execute_pipe` o ana kadar geleni alır,
+son tam kayıttan sonra keser ve küçük bir dosya gibi çalıştırır; kısmi sonuçlar sırayla
+birleştirilir. Veri işlenenden hızlı gelirse bloklar kendiliğinden büyür.
 
 ## Satır ön filtresi (match-first tarama)
 

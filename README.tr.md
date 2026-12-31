@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-blue" alt="Lisans: MIT"></a>
 </p>
 
-**vex**, gigabaytlarca ham log, JSONL veya ikili telemetri dosyasını hiçbir veritabanına
+**vex**, gigabaytlarca ham log, JSONL, CSV veya ikili telemetri dosyasını hiçbir veritabanına
 yüklemeden doğrudan diskten **SQL** ile sorgulayan bir C++20 komut satırı aracıdır.
 ripgrep hızında tarar, DuckDB gibi özetler.
 
@@ -139,7 +139,7 @@ vex cpu                        # algılanan SIMD seviyesi
 | seçenek | anlamı |
 |---|---|
 | `-o, --output=table\|csv\|json\|jsonl` | çıktı biçimi (varsayılan `table`) |
-| `--format=jsonl\|lines` | girdi biçimini zorla |
+| `--format=jsonl\|csv\|tsv\|lines` | girdi biçimini zorla |
 | `--engine=row\|vector` | yürütme motoru (varsayılan `vector`; `row` referans motordur) |
 | `-j, --threads=N` | iş parçacığı sayısı (0 = tüm çekirdekler) |
 | `--isa=scalar\|sse2\|avx2` | SIMD seviyesini zorla |
@@ -178,6 +178,12 @@ vex "SELECT service, COUNT(*) AS n, COUNT(DISTINCT user_id) FROM 'logs/*.jsonl'
      WHERE level IN ('ERROR', 'FATAL') AND latency_ms BETWEEN 100 AND 5000
      GROUP BY service HAVING n > 1000 ORDER BY n DESC"
 
+# sütun adlarıyla CSV; Excel'in ; ayraçlı dosyaları da olur
+vex "SELECT city, SUM(amount) AS total FROM 'sales.csv' GROUP BY city ORDER BY total DESC"
+
+# boru: '-' standart girdidir
+curl.exe -s https://example.com/app.jsonl | vex "SELECT level, COUNT(*) FROM '-' GROUP BY level"
+
 # düz metin loglar: tek alan `line`
 vex "SELECT COUNT(*) FROM 'access.log' WHERE line =~ ' 5[0-9][0-9] '"
 
@@ -196,6 +202,7 @@ Sorgu dilinin tamamı (tipler, NULL kuralları, regex sözdizimi, ikili şema bi
 | biçim | seçilme | alanlar |
 |---|---|---|
 | JSONL | `.jsonl`, `.ndjson`, `.json` veya `FORMAT jsonl` | JSON anahtarları, iç içe yollar `a.b.c`, tüm satır `_line` |
+| CSV, TSV | `.csv`, `.tsv` veya `FORMAT csv\|tsv` | başlıktaki sütunlar, tüm kayıt `_line` |
 | düz metin | diğer uzantılar veya `FORMAT lines` | `line` |
 | ikili | `.bin` veya `FORMAT binary [SCHEMA 'yol']` | şemadaki alanlar (varsayılan şema: `<dosya>.schema`) |
 
@@ -224,8 +231,12 @@ Aynı test paketi gerçek bir Windows 11 makinesinde de çalıştırıldı:
 ## Bilinen sınırlar
 
 - Yalnızca x86-64 için yazıldı. JIT x86-64 kodu üretir; SIMD dosyaları x86 intrinsics kullanır.
-- Girdi bir dosya olmalı; stdin ve boru (pipe) desteklenmiyor (`mmap` gerekir). Dosya
-  okunurken kısaltılırsa (log rotation), vex çökmez ve eksik sonucu tammış gibi yazmaz;
+- Windows PowerShell 5.1 programlar arasında metni ASCII olarak aktarır; `ç`, `?` olarak
+  gelir. Önce `$OutputEncoding = [Text.UTF8Encoding]::new()` çalıştırın. Dosyayı doğrudan
+  okumak, boruyla vermekten her zaman daha hızlıdır.
+- CSV dosyalarında başlık olmalı. Neredeyse her alan tırnaklıysa kayıt sonlarını tek iş
+  parçacığı bulur; bu dosyalar çok çekirdekten daha az yararlanır.
+- Dosya okunurken kısaltılırsa (log rotation), vex çökmez ve eksik sonucu tammış gibi yazmaz;
   hata mesajıyla, 1 koduyla durur.
 - Metin UTF-8 olmalı (BOM'lu ya da BOM'suz). PowerShell 5.1'de `>` ile yazılanlar gibi
   UTF-16 dosyalar hata mesajıyla reddedilir; dönüştürmek için

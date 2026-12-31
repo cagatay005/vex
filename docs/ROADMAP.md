@@ -77,9 +77,11 @@ command.
 - [x] `IN`, `BETWEEN`, `HAVING`, `DISTINCT`, `COUNT(DISTINCT x)`
 - [x] Several files in one query (`'logs/*.jsonl'`)
 
+## Stage 12: More inputs (1.3)
+- [x] Standard input and pipes, read in blocks
+- [x] CSV and TSV
+
 ## Ideas for later
-- stdin / pipe support (reading in blocks)
-- CSV input format
 - Scalar functions such as `lower()`, `substr()`
 - Teddy-like SIMD multi-literal search for prefilters with several literals
 - AArch64 (NEON) kernels and JIT

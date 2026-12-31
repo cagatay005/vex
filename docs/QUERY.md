@@ -6,7 +6,7 @@
 
 ```
 SELECT [DISTINCT] ( * | expression [AS name] , ... )
-FROM 'file' [FORMAT jsonl|lines|binary] [SCHEMA 'schema-file']
+FROM 'file' [FORMAT jsonl|csv|tsv|lines|binary] [SCHEMA 'schema-file']
 [WHERE condition]
 [GROUP BY expression , ...]
 [HAVING condition]
@@ -39,6 +39,9 @@ does not become a newline. Only `''` turns into a single quote.
 so `app-10` comes before `app-2`), as if they were one file. A pattern that matches
 nothing is an error, and a file whose name really contains the pattern is used as it is.
 Patterns for binary files need an explicit `SCHEMA`.
+
+`FROM '-'` reads standard input. It is taken as JSONL unless `FORMAT` says otherwise;
+binary data needs a `SCHEMA`.
 
 Numbers are doubles, which hold every integer up to 2^53. Integers beyond that, up to
 2^64 − 1 in magnitude (64-bit IDs, nanosecond timestamps, `u64`/`i64` binary fields),
@@ -145,6 +148,28 @@ The engine is chosen automatically. The literal every match must contain is sear
 with SIMD first. Then the DFA's x86-64 JIT code runs; without a JIT the table DFA is
 used, and if the DFA would be too large (more than 4096 states) an NFA simulation.
 `vex explain` shows which path was chosen.
+
+## CSV
+
+`.csv` and `.tsv` files (or `FORMAT csv` / `FORMAT tsv`) follow RFC 4180:
+
+- The first record is the header. Its names are used as they are, with backticks if
+  needed (`` `unit price` ``); `user.name` is the column with that name. A column without
+  a name is called `column<N>`, and repeated names become `x`, `x_2`, ... Files without a
+  header are not supported.
+- The delimiter is the most frequent one of `,` `;` tab `|` in the header. `FORMAT tsv`
+  always uses a tab.
+- A quoted field may contain delimiters, newlines and `""` for a quote. It may be up to
+  1 MiB long.
+- An empty field is NULL; `""` is an empty string.
+- A field that is a JSON number is a number, quoted or not, so `1.50` reads as `1.5`.
+  Codes stay text: `007`, `12e4` and integers of 2^64 and more. So do `true` and `false`:
+  compare them with `'true'`. Decimal commas (`12,5`) are text as well.
+- Records with more or fewer fields than the header, or with text after a closing quote,
+  are malformed: they are skipped and counted. Blank lines are ignored.
+- With several files, columns are matched by name; a column that a file lacks is NULL
+  there. A column that no file has is an error.
+- `SELECT *` returns all columns, `_line` the raw record.
 
 ## Binary schema file
 

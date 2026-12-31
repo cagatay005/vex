@@ -23,9 +23,10 @@ file ──► io::MappedFile (mmap) ───► exec::execute ──┤
 
 | module | responsibility |
 |---|---|
-| `io` | Read-only file mapping: `mmap` + `madvise` on Linux, `CreateFileMapping` on Windows; file patterns |
+| `io` | Read-only file mapping: `mmap` + `madvise` on Linux, `CreateFileMapping` on Windows; file patterns; standard input |
 | `simd` | Newline counting/finding and substring search kernels: scalar (SWAR), SSE2, AVX2; chosen at run time |
 | `scan` | Zero-copy line reader (CRLF aware) |
+| `csv` | Record splitting, header and field extraction |
 | `json` | Lazy field extractor, escape decoding, fast number parsing |
 | `query` | Lexer, recursive-descent parser, AST, errors with positions |
 | `regex` | Parser, Thompson NFA, DFA by subset construction, required literal, JIT |
@@ -60,6 +61,23 @@ Numbers use Clinger's fast path: with at most 19 digits, an integer mantissa tha
 in 2^53 and a power of ten of at most 22, a single division gives the exact result.
 Everything else goes to `std::from_chars` after the JSON number grammar was checked;
 `nan`, `inf` and `1e999` are not accepted as numbers.
+
+## CSV
+
+A newline inside a quoted field does not end a record, so CSV cannot simply be cut at any
+newline. `csv::split` walks the record ends once: text without quotes is skipped with
+`memchr`, and only records containing a quote are parsed. The rule for where a record ends
+looks only forward from the previous end, so every way of cutting the input gives the same
+records. Chunks without any quote use the same line-based paths as JSONL.
+
+A value differs from its raw text only where `""` stands for `"`, so a prefilter literal
+without a quote must appear verbatim in the record.
+
+## Standard input
+
+`io::StandardInput` reads on its own thread. `execute_pipe` takes whatever has arrived,
+cuts it after the last complete record and runs it like a small file; partial results are
+merged in order. Blocks grow by themselves when data arrives faster than it is processed.
 
 ## Line prefilter (match-first scanning)
 

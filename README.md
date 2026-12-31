@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
-**vex** is a C++20 command-line tool that queries gigabytes of raw logs, JSONL or binary
+**vex** is a C++20 command-line tool that queries gigabytes of raw logs, JSONL, CSV or binary
 telemetry with **SQL**, straight from disk, without loading anything into a database.
 It scans at ripgrep speed and summarizes like DuckDB.
 
@@ -139,7 +139,7 @@ vex cpu                        # detected SIMD level
 | option | meaning |
 |---|---|
 | `-o, --output=table\|csv\|json\|jsonl` | output format (default `table`) |
-| `--format=jsonl\|lines` | force the input format |
+| `--format=jsonl\|csv\|tsv\|lines` | force the input format |
 | `--engine=row\|vector` | execution engine (default `vector`; `row` is the reference engine) |
 | `-j, --threads=N` | number of threads (0 = all cores) |
 | `--isa=scalar\|sse2\|avx2` | force a SIMD level |
@@ -178,6 +178,12 @@ vex "SELECT service, COUNT(*) AS n, COUNT(DISTINCT user_id) FROM 'logs/*.jsonl'
      WHERE level IN ('ERROR', 'FATAL') AND latency_ms BETWEEN 100 AND 5000
      GROUP BY service HAVING n > 1000 ORDER BY n DESC"
 
+# CSV by its column names, including files from Excel (; as the delimiter)
+vex "SELECT city, SUM(amount) AS total FROM 'sales.csv' GROUP BY city ORDER BY total DESC"
+
+# a pipe: '-' is standard input
+curl.exe -s https://example.com/app.jsonl | vex "SELECT level, COUNT(*) FROM '-' GROUP BY level"
+
 # plain-text logs: a single field called `line`
 vex "SELECT COUNT(*) FROM 'access.log' WHERE line =~ ' 5[0-9][0-9] '"
 
@@ -196,6 +202,7 @@ The full query language (types, NULL rules, regex syntax, binary schema format):
 | format | chosen by | fields |
 |---|---|---|
 | JSONL | `.jsonl`, `.ndjson`, `.json` or `FORMAT jsonl` | JSON keys, nested paths `a.b.c`, the whole line `_line` |
+| CSV, TSV | `.csv`, `.tsv` or `FORMAT csv\|tsv` | the columns of the header, the whole record `_line` |
 | plain text | any other extension or `FORMAT lines` | `line` |
 | binary | `.bin` or `FORMAT binary [SCHEMA 'path']` | the schema's fields (default schema: `<file>.schema`) |
 
@@ -224,8 +231,12 @@ The same test suite was also run on a real Windows 11 machine:
 ## Known limitations
 
 - Written for x86-64 only. The JIT emits x86-64 code and the SIMD files use x86 intrinsics.
-- Input must be a file; stdin and pipes are not supported (`mmap` is required). If the
-  file is truncated while vex reads it (log rotation), vex stops with an error and exit
+- Windows PowerShell 5.1 passes text between programs as ASCII, so `ç` arrives as `?`. Run
+  `$OutputEncoding = [Text.UTF8Encoding]::new()` first. Reading a file directly is always
+  faster than piping it.
+- CSV files need a header. If nearly every field is quoted, finding the record ends is
+  done by one thread, so such files gain less from many cores.
+- If a file is truncated while vex reads it (log rotation), vex stops with an error and exit
   code 1 instead of crashing or printing an incomplete result as if it were complete.
 - Text must be UTF-8 (with or without a byte order mark). UTF-16 files, such as those
   written by `>` in PowerShell 5.1, are rejected with an error; convert them with
