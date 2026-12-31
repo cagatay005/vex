@@ -72,9 +72,14 @@ command.
 - [x] MinGW toolchain and Windows CI
 - [x] Comparison with ripgrep / jq / DuckDB (`docs/BENCHMARKS.md`)
 
+## Stage 11: Everyday queries (1.2)
+- [x] `ORDER BY` + `LIMIT` in memory bounded by the limit
+- [x] `IN`, `BETWEEN`, `HAVING`, `DISTINCT`, `COUNT(DISTINCT x)`
+- [x] Several files in one query (`'logs/*.jsonl'`)
+
 ## Ideas for later
 - stdin / pipe support (reading in blocks)
 - CSV input format
-- Scalar functions such as `COUNT(DISTINCT x)`, `lower()`, `substr()`
+- Scalar functions such as `lower()`, `substr()`
 - Teddy-like SIMD multi-literal search for prefilters with several literals
 - AArch64 (NEON) kernels and JIT

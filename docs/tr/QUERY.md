@@ -5,10 +5,11 @@
 ## Dilbilgisi
 
 ```
-SELECT ( * | ifade [AS ad] , ... )
+SELECT [DISTINCT] ( * | ifade [AS ad] , ... )
 FROM 'dosya' [FORMAT jsonl|lines|binary] [SCHEMA 'şema-dosyası']
 [WHERE koşul]
 [GROUP BY ifade , ...]
+[HAVING koşul]
 [ORDER BY ifade [ASC|DESC] , ...]
 [LIMIT n]
 ```
@@ -33,6 +34,13 @@ ağaç olarak kurulur).
 
 `FROM` ve `SCHEMA` içindeki yollar olduğu gibi alınır. `'C:\logs\new.jsonl'` içindeki
 `\n` satır sonuna dönüşmez. Yalnızca `''` tek tırnağa dönüşür.
+
+`FROM` bir desenle birden çok dosyayı gösterebilir: `*` herhangi sayıda karakterin, `?` tek
+bir karakterin yerine geçer ve yolun her yerinde kullanılabilir
+(`'logs/2026-*/app-?.jsonl'`). `/` (Windows'ta `\` de) ve baştaki nokta ile eşleşmezler.
+Dosyalar yol sırasıyla (bayt sırası; `app-10`, `app-2`'den önce gelir) tek bir dosyaymış
+gibi okunur. Hiçbir dosyayla eşleşmeyen desen hatadır; adı gerçekten desenle aynı olan bir
+dosya varsa o kullanılır. İkili dosya desenlerinde `SCHEMA` açıkça yazılmalıdır.
 
 Sayılar double olarak tutulur; double 2^53'e kadar her tamsayıyı tam gösterir. Bunun
 ötesindeki, mutlak değeri 2^64 − 1'e kadar olan tamsayılar (64 bit kimlikler, nanosaniye
@@ -60,6 +68,8 @@ vermek yerine hata mesajıyla reddedilir.
 | `=~` `!~` | regex eşleşir / eşleşmez (desenin herhangi bir yerde geçmesi yeterli) |
 | `CONTAINS`, `NOT CONTAINS` | alt dizi içerir |
 | `LIKE`, `NOT LIKE` | SQL LIKE: `%` herhangi bir dizi, `_` tek karakter, tüm metin eşleşmeli |
+| `x IN (a, b, ...)`, `NOT IN` | `x = a OR x = b OR ...` ile aynı; uzun sabit listeleri hızlıdır |
+| `x BETWEEN a AND b`, `NOT BETWEEN` | `x >= a AND x <= b` ile aynı (iki uç da dahil) |
 | `IS NULL`, `IS NOT NULL` | |
 | `+ -` | toplama, çıkarma |
 | `* /` | çarpma, bölme (sıfıra bölme NULL verir) |
@@ -79,6 +89,8 @@ sorgu başında bir kez derlenir.
 - Karşılaştırılamayan türlerde (ör. sayıya çevrilemeyen bir metinle bir sayı, ya da
   mantıksal bir değerle bir sayı) `=` FALSE, `!=` TRUE verir. Sıralama operatörleri ise
   NULL verir.
+- `x NOT IN (1, NULL)`, SQL'deki gibi hiçbir zaman TRUE olmaz: NULL ile karşılaştırma
+  bilinmeyendir.
 - Regex, LIKE ve CONTAINS sayı ve mantıksal değerleri metin biçimleri üzerinden test
   eder (`status =~ '^5'`).
 
@@ -88,6 +100,7 @@ sorgu başında bir kez derlenir.
 |---|---|
 | `COUNT(*)` | satır sayısı |
 | `COUNT(x)` | `x`'in NULL olmadığı satır sayısı |
+| `COUNT(DISTINCT x)` | `x`'in NULL dışındaki farklı değerlerinin sayısı |
 | `SUM(x)`, `AVG(x)` | sayıya çevrilebilen değerler üzerinden tam yuvarlanmış toplam / ortalama; değer yoksa NULL |
 | `MIN(x)`, `MAX(x)` | sayısal değer varsa sayısal sıra, yoksa metinlerin bayt sırası |
 
@@ -95,6 +108,13 @@ sorgu başında bir kez derlenir.
   geçmelidir. `SELECT a + 1 ... GROUP BY a + 1` geçerlidir.
 - `GROUP BY` olmayan bir aggregate sorgusu, boş girdide bile tek satır döndürür
   (`COUNT(*) = 0`).
+- `HAVING`, grupları toplama bittikten sonra süzer. Aggregate'leri (seçilmiş olsun
+  olmasın), `GROUP BY` ifadelerini ve `SELECT`'teki takma adları kullanabilir:
+  `SELECT service, COUNT(*) AS n ... GROUP BY service HAVING n > 100`.
+- `SELECT DISTINCT` tekrar eden sonuç satırlarını atar, her birinin ilkini tutar. Bu
+  durumda `ORDER BY` yalnızca seçilen sütunları kullanabilir.
+- `GROUP BY` ve `DISTINCT`, `500` sayısı ile `"500"` metnini ayrı tutar; `=` ise eşit
+  sayar. `1` ile `1.0` aynı değerdir.
 - `ORDER BY` kullanılmazsa gruplar ilk görüldükleri sırayla gelir.
 
 ## ORDER BY ve LIMIT
@@ -107,7 +127,7 @@ sorgu başında bir kez derlenir.
 - başka herhangi bir ifade (gizli sütun olarak hesaplanır).
 
 Sıralama kararlıdır. NULL'lar her iki yönde de sona gider. Türler arası sıra: false <
-true < sayılar < metinler. `ORDER BY` yoksa `LIMIT`'e ulaşıldığında tarama durur.
+true < sayılar < metinler. `LIMIT` varsa bellekte yalnızca en iyi satırlar tutulur. `ORDER BY` yoksa `LIMIT`'e ulaşıldığında tarama durur.
 
 ## Düzenli ifadeler
 

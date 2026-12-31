@@ -33,7 +33,7 @@ ripgrep hızında tarar, DuckDB gibi özetler.
 | **Önce metin, sonra JSON** | `level = 'ERROR'` koşulundaki `ERROR` tüm dosyada AVX2 ile aranır; isabetsiz satırlar hiç ayrıştırılmaz. |
 | **Tembel ayrıştırma** | Satırın yalnızca sorgunun istediği alanları okunur, son alan bulununca ayrıştırma durur. |
 | **JIT regex** | `msg =~ 'ERR_5[0-9]{2}'` deseni NFA → DFA → **x86-64 makine kodu** olarak derlenip çalıştırılır. |
-| **Vektörleştirilmiş SQL** | `WHERE`, `GROUP BY`, `COUNT/SUM/AVG/MIN/MAX`, `ORDER BY`, `LIMIT`; 1024'lük bloklar, bit maskeli üç değerli mantık. |
+| **Vektörleştirilmiş SQL** | `WHERE`, `GROUP BY`, `HAVING`, `DISTINCT`, `COUNT/SUM/AVG/MIN/MAX`, `ORDER BY`, `LIMIT`; 1024'lük bloklar, bit maskeli üç değerli mantık. |
 | **Tüm çekirdekler** | Dosya satır sınırlarında parçalanır. Sonuç iş parçacığı sayısından bit düzeyinde bağımsızdır. |
 | **Hatasızlık öncelikli** | Her hızlı yol, basit bir referans motorla rastgele sorgularla karşılaştırılır. |
 
@@ -173,6 +173,11 @@ aynı SQL ve aynı motorlar kullanılır:
 vex "SELECT http.path, COUNT(*) FROM 'api.jsonl' WHERE http.status >= 500 AND user IS NOT NULL
      GROUP BY http.path ORDER BY 2 DESC LIMIT 10"
 
+# birçok dosya birden ve yalnızca yoğun servisler
+vex "SELECT service, COUNT(*) AS n, COUNT(DISTINCT user_id) FROM 'logs/*.jsonl'
+     WHERE level IN ('ERROR', 'FATAL') AND latency_ms BETWEEN 100 AND 5000
+     GROUP BY service HAVING n > 1000 ORDER BY n DESC"
+
 # düz metin loglar: tek alan `line`
 vex "SELECT COUNT(*) FROM 'access.log' WHERE line =~ ' 5[0-9][0-9] '"
 
@@ -234,6 +239,9 @@ Aynı test paketi gerçek bir Windows 11 makinesinde de çalıştırıldı:
 - `-o csv`, `-o json` ve `-o jsonl`, satırları bulundukça yazar ve bellek kullanımı
   sonuçla birlikte büyümez. Toplama fonksiyonu ya da `ORDER BY` içeren sorgular ve `table`
   çıktısı ise sonucu önce bellekte toplar.
+- `GROUP BY` ve `COUNT(DISTINCT x)` her farklı değeri bellekte tutar: grup başına yaklaşık
+  0,8 KB. Çok büyük bir dosyada neredeyse her satırda farklı olan bir alana göre gruplamak
+  gigabaytlarca bellek ister.
 - 2^64 − 1'e kadar olan tamsayılar (örneğin 64 bit kimlikler) karşılaştırmada,
   `GROUP BY`, `ORDER BY`, `MIN`/`MAX`/`SUM` işlemlerinde ve çıktıda basamak kaybetmez.
   Aritmetik (`+ - * /`) ve `AVG` double ile hesaplanır; 2^53'ü aşan sonuçları yuvarlanır.

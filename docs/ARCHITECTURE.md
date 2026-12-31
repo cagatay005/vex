@@ -23,7 +23,7 @@ file ──► io::MappedFile (mmap) ───► exec::execute ──┤
 
 | module | responsibility |
 |---|---|
-| `io` | Read-only file mapping: `mmap` + `madvise` on Linux, `CreateFileMapping` on Windows |
+| `io` | Read-only file mapping: `mmap` + `madvise` on Linux, `CreateFileMapping` on Windows; file patterns |
 | `simd` | Newline counting/finding and substring search kernels: scalar (SWAR), SSE2, AVX2; chosen at run time |
 | `scan` | Zero-copy line reader (CRLF aware) |
 | `json` | Lazy field extractor, escape decoding, fast number parsing |
@@ -114,6 +114,14 @@ with SIMD.
 
   The remaining fields are read only for rows that passed the filter. Aggregates are
   updated column by column; every aggregate state still sees its values in input order.
+
+## ORDER BY with LIMIT
+
+The vector engine, the merge of partial results and the aggregate output keep only the
+best `k` rows (`exec/top_rows.hpp`). Rows are collected in input order and cut back to `k`
+with a stable sort whenever `2k + 1024` have piled up. After the first cut, a row that is
+not better than the current `k`-th one is dropped after evaluating just its sort columns.
+The row engine still sorts everything, so the tests can compare the two.
 
 ## Determinism
 

@@ -72,9 +72,14 @@ Her aşama küçük ve test edilmiş commit'lerle ilerledi. Her aşamanın sonun
 - [x] MinGW araç zinciri ve Windows CI
 - [x] ripgrep / jq / DuckDB ile karşılaştırmalı ölçüm (`docs/BENCHMARKS.md`)
 
+## Aşama 11: Günlük sorgular (1.2)
+- [x] `ORDER BY` + `LIMIT`: bellek kullanımı yalnızca limite bağlı
+- [x] `IN`, `BETWEEN`, `HAVING`, `DISTINCT`, `COUNT(DISTINCT x)`
+- [x] Tek sorguda birden çok dosya (`'logs/*.jsonl'`)
+
 ## Sonrası için fikirler
 - stdin / boru desteği (bloklar halinde okuma)
 - CSV girdi biçimi
-- `COUNT(DISTINCT x)`, `lower()`, `substr()` gibi skaler fonksiyonlar
+- `lower()`, `substr()` gibi skaler fonksiyonlar
 - Çok literalli ön filtre için Teddy benzeri SIMD çoklu arama
 - AArch64 (NEON) çekirdekleri ve JIT

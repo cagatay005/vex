@@ -5,10 +5,11 @@
 ## Grammar
 
 ```
-SELECT ( * | expression [AS name] , ... )
+SELECT [DISTINCT] ( * | expression [AS name] , ... )
 FROM 'file' [FORMAT jsonl|lines|binary] [SCHEMA 'schema-file']
 [WHERE condition]
 [GROUP BY expression , ...]
+[HAVING condition]
 [ORDER BY expression [ASC|DESC] , ...]
 [LIMIT n]
 ```
@@ -31,6 +32,13 @@ to 256 levels deep; longer `AND`/`OR` chains are always fine (they are built bal
 
 Paths in `FROM` and `SCHEMA` are taken literally: the `\n` in `'C:\logs\new.jsonl'`
 does not become a newline. Only `''` turns into a single quote.
+
+`FROM` may name several files with a pattern: `*` stands for any run of characters and
+`?` for one, in any part of the path (`'logs/2026-*/app-?.jsonl'`). They never match a
+`/` (or `\` on Windows) or a leading dot. The files are read in path order (byte order,
+so `app-10` comes before `app-2`), as if they were one file. A pattern that matches
+nothing is an error, and a file whose name really contains the pattern is used as it is.
+Patterns for binary files need an explicit `SCHEMA`.
 
 Numbers are doubles, which hold every integer up to 2^53. Integers beyond that, up to
 2^64 − 1 in magnitude (64-bit IDs, nanosecond timestamps, `u64`/`i64` binary fields),
@@ -57,6 +65,8 @@ rejected with an error instead of giving an empty result.
 | `=~` `!~` | regex matches / does not match (the pattern may occur anywhere) |
 | `CONTAINS`, `NOT CONTAINS` | substring test |
 | `LIKE`, `NOT LIKE` | SQL LIKE: `%` any run, `_` one character, the whole text must match |
+| `x IN (a, b, ...)`, `NOT IN` | the same as `x = a OR x = b OR ...`; long lists of constants are fast |
+| `x BETWEEN a AND b`, `NOT BETWEEN` | the same as `x >= a AND x <= b` (both ends included) |
 | `IS NULL`, `IS NOT NULL` | |
 | `+ -` | addition, subtraction |
 | `* /` | multiplication, division (division by zero gives NULL) |
@@ -75,6 +85,7 @@ compiled once when the query starts.
 - Two strings compare byte by byte (`'10' < '9'`).
 - Types that cannot be compared (a non-numeric string and a number, or a boolean and a
   number) give FALSE for `=` and TRUE for `!=`; ordering operators give NULL.
+- `x NOT IN (1, NULL)` is never TRUE, as in SQL: the comparison with NULL is unknown.
 - Regex, LIKE and CONTAINS test numbers and booleans through their text form
   (`status =~ '^5'`).
 
@@ -84,6 +95,7 @@ compiled once when the query starts.
 |---|---|
 | `COUNT(*)` | number of rows |
 | `COUNT(x)` | number of rows where `x` is not NULL |
+| `COUNT(DISTINCT x)` | number of different values of `x`, not counting NULL |
 | `SUM(x)`, `AVG(x)` | exactly rounded sum / average over values that convert to numbers; NULL if there are none |
 | `MIN(x)`, `MAX(x)` | numeric order if any numeric value was seen, otherwise the byte order of strings |
 
@@ -91,6 +103,13 @@ compiled once when the query starts.
   `GROUP BY` exactly as written. `SELECT a + 1 ... GROUP BY a + 1` is valid.
 - An aggregate query without `GROUP BY` returns one row even on empty input
   (`COUNT(*) = 0`).
+- `HAVING` filters groups after aggregation. It may use aggregates (selected or not),
+  `GROUP BY` expressions and aliases from `SELECT`:
+  `SELECT service, COUNT(*) AS n ... GROUP BY service HAVING n > 100`.
+- `SELECT DISTINCT` drops repeated result rows, keeping the first of each. Its `ORDER BY`
+  may only use selected columns.
+- `GROUP BY` and `DISTINCT` tell the number `500` and the string `"500"` apart, although
+  `=` treats them as equal. `1` and `1.0` are the same value.
 - Without `ORDER BY`, groups come out in the order they were first seen.
 
 ## ORDER BY and LIMIT
@@ -103,7 +122,7 @@ compiled once when the query starts.
 - any other expression (computed as a hidden column).
 
 Sorting is stable. NULLs go last in both directions. Order across types: false < true <
-numbers < strings. Without `ORDER BY`, scanning stops as soon as `LIMIT` is reached.
+numbers < strings. With `LIMIT`, only the best rows are kept in memory. Without `ORDER BY`, scanning stops as soon as `LIMIT` is reached.
 
 ## Regular expressions
 

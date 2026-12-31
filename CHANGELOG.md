@@ -4,6 +4,25 @@ All notable changes to vex are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-31
+
+### Added
+- File patterns: `FROM 'logs/*.jsonl'` reads every matching file in one query, in path
+  order. `*` and `?` work in any part of the path, also in `vex count`, and in
+  PowerShell, which does not expand them itself.
+- `IN (...)`, `BETWEEN ... AND ...` and their `NOT` forms.
+- `HAVING`, which may also use the aliases of selected columns.
+- `SELECT DISTINCT` and `COUNT(DISTINCT x)`.
+
+These words are not reserved: fields named `in`, `between`, `having` or `distinct` keep
+working.
+
+### Changed
+- `ORDER BY` with `LIMIT` keeps only the best rows instead of sorting all of them. The
+  slowest 3 of 2.2 million lines (300 MB) took 4.2 s and 812 MB of memory before, and
+  take 0.2 s and about 1 MB now.
+- Grouping uses somewhat less memory.
+
 ## [1.1.1] - 2026-12-31
 
 ### Fixed
@@ -68,5 +87,6 @@ First release.
 - Output as a table, CSV, JSON or JSONL; `vex explain`, `vex count` and `--stats`.
 - Linux and Windows (MSVC and MinGW) builds with CI, sanitizers and differential tests.
 
+[1.2.0]: https://github.com/cagatay005/vex/releases/tag/v1.2.0
 [1.1.1]: https://github.com/cagatay005/vex/releases/tag/v1.1.1
 [1.1.0]: https://github.com/cagatay005/vex/releases/tag/v1.1.0

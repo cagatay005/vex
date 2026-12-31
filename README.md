@@ -33,7 +33,7 @@ It scans at ripgrep speed and summarizes like DuckDB.
 | **Text first, JSON second** | The `ERROR` in `level = 'ERROR'` is searched across the whole file with AVX2; lines without a hit are never parsed. |
 | **Lazy parsing** | Only the fields the query needs are read, and parsing stops once the last one is found. |
 | **JIT regex** | `msg =~ 'ERR_5[0-9]{2}'` is compiled NFA → DFA → **x86-64 machine code** and run directly. |
-| **Vectorized SQL** | `WHERE`, `GROUP BY`, `COUNT/SUM/AVG/MIN/MAX`, `ORDER BY`, `LIMIT`; blocks of 1024 rows, three-valued logic on bitmaps. |
+| **Vectorized SQL** | `WHERE`, `GROUP BY`, `HAVING`, `DISTINCT`, `COUNT/SUM/AVG/MIN/MAX`, `ORDER BY`, `LIMIT`; blocks of 1024 rows, three-valued logic on bitmaps. |
 | **All cores** | The file is split on line boundaries. Results are bit-for-bit independent of the thread count. |
 | **Correctness first** | Every fast path is checked against a simple reference engine with randomized queries. |
 
@@ -173,6 +173,11 @@ SQL and the same engines apply:
 vex "SELECT http.path, COUNT(*) FROM 'api.jsonl' WHERE http.status >= 500 AND user IS NOT NULL
      GROUP BY http.path ORDER BY 2 DESC LIMIT 10"
 
+# many files at once, and only the busy services
+vex "SELECT service, COUNT(*) AS n, COUNT(DISTINCT user_id) FROM 'logs/*.jsonl'
+     WHERE level IN ('ERROR', 'FATAL') AND latency_ms BETWEEN 100 AND 5000
+     GROUP BY service HAVING n > 1000 ORDER BY n DESC"
+
 # plain-text logs: a single field called `line`
 vex "SELECT COUNT(*) FROM 'access.log' WHERE line =~ ' 5[0-9][0-9] '"
 
@@ -234,6 +239,8 @@ The same test suite was also run on a real Windows 11 machine:
 - `-o csv`, `-o json` and `-o jsonl` stream rows to the output as they are found, with
   memory that does not grow with the result, unless the query has aggregates or `ORDER BY`.
   Those queries, and the `table` output, collect their result in memory first.
+- `GROUP BY` and `COUNT(DISTINCT x)` hold every different value in memory: about 0.8 KB
+  per group, so grouping by a nearly unique field of a huge file needs gigabytes.
 - Integers up to 2^64 − 1 (such as 64-bit IDs) keep every digit in comparisons,
   `GROUP BY`, `ORDER BY`, `MIN`/`MAX`/`SUM` and the output. Arithmetic (`+ - * /`)
   and `AVG` compute with doubles, so their results beyond 2^53 are rounded.

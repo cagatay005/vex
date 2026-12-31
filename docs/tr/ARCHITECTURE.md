@@ -23,7 +23,7 @@ dosya ──► io::MappedFile (mmap) ──► exec::execute ──┤
 
 | modül | sorumluluk |
 |---|---|
-| `io` | Dosyayı salt okunur olarak haritalamak: Linux'ta `mmap` + `madvise`, Windows'ta `CreateFileMapping` |
+| `io` | Dosyayı salt okunur olarak haritalamak: Linux'ta `mmap` + `madvise`, Windows'ta `CreateFileMapping`; dosya desenleri |
 | `simd` | Satır sonu sayma/bulma ve alt dizi arama çekirdekleri: skaler (SWAR), SSE2, AVX2; çalışma anında seçim |
 | `scan` | Kopyasız satır gezgini (CRLF desteğiyle) |
 | `json` | Tembel alan çıkarıcı, kaçış çözme, hızlı sayı ayrıştırma |
@@ -113,6 +113,14 @@ istenirse aradaki bölgeler SIMD ile sayılır.
 
   Filtreyi geçen satırlar için kalan alanlar okunur. Aggregate'ler sütun sütun
   güncellenir; her aggregate durumu değerlerini yine girdi sırasıyla görür.
+
+## LIMIT'li ORDER BY
+
+Vektör motoru, kısmi sonuçların birleştirilmesi ve aggregate çıktısı yalnızca en iyi `k`
+satırı tutar (`exec/top_rows.hpp`). Satırlar girdi sırasıyla toplanır; `2k + 1024` satır
+birikince kararlı bir sıralamayla `k` satıra indirilir. İlk indirmeden sonra, o anki
+`k`. satırdan iyi olmayan bir satır yalnızca sıralama sütunları hesaplanarak elenir. Satır
+motoru hâlâ her şeyi sıralar; böylece testler ikisini karşılaştırabilir.
 
 ## Belirlenimcilik
 
