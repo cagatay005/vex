@@ -92,6 +92,7 @@ std::vector<std::vector<Cell>> aggregate_rows(const Plan& plan, Partial& partial
             agg_cells[i] = agg_finalize(plan.aggs[i].func, partial.aggs[g][i]);
             agg_values[i] = agg_cells[i].view();
         }
+        ctx.begin_record();
         ctx.keys = keys.data();
         ctx.aggs = agg_values.data();
         if (plan.having && !passes(*plan.having, ctx)) {
@@ -126,6 +127,9 @@ ResultTable finalize(const Plan& plan, Partial&& partial) {
     table.rows = plan.aggregate ? aggregate_rows(plan, partial) : std::move(partial.rows);
 
     sort_and_limit(plan, table.rows);
+    const std::size_t skip =
+        static_cast<std::size_t>(std::min<std::uint64_t>(plan.offset, table.rows.size()));
+    table.rows.erase(table.rows.begin(), table.rows.begin() + static_cast<std::ptrdiff_t>(skip));
     for (auto& row : table.rows) {
         row.resize(plan.visible_columns);
     }
@@ -569,6 +573,21 @@ void add_stats(ExecStats& into, const ExecStats& from) {
     into.matched += from.matched;
 }
 
+// Passes on the rows after the OFFSET. stream_pieces counts all rows: a pipe calls it
+// once per block.
+RowSink skip_offset(const Plan& plan, const RowSink& sink) {
+    if (plan.offset == 0) {
+        return sink;
+    }
+    return [&sink, left = plan.offset](std::vector<Cell>&& row) mutable {
+        if (left > 0) {
+            --left;
+            return true;
+        }
+        return sink(std::move(row));
+    };
+}
+
 void stream_pieces(const Plan& plan, const std::vector<Piece>& pieces,
                    const ExecOptions& options, ExecStats& stats, const RowSink& sink);
 
@@ -581,7 +600,7 @@ void execute_stream(const Plan& plan, std::string_view data, const ExecOptions& 
 
 void execute_stream(const Plan& plan, const std::vector<Input>& inputs, const ExecOptions& options,
                     ExecStats& stats, const RowSink& sink) {
-    stream_pieces(plan, contents(plan, inputs), options, stats, sink);
+    stream_pieces(plan, contents(plan, inputs), options, stats, skip_offset(plan, sink));
 }
 
 namespace {
@@ -807,13 +826,14 @@ void execute_pipe_stream(const Plan& plan, const ByteSource& source, const ExecO
     stats = ExecStats{};
     std::uint64_t emitted = 0;
     bool more = !plan.limit || *plan.limit > 0;
+    const RowSink output = skip_offset(plan, sink);
     PipeBlocks blocks(plan, source);
     Piece block;
     while (more && blocks.next(block)) {
         ExecStats block_stats;
         stream_pieces(plan, {block}, options, block_stats, [&](std::vector<Cell>&& row) {
             ++emitted;
-            more = sink(std::move(row)) && !(plan.limit && emitted >= *plan.limit);
+            more = output(std::move(row)) && !(plan.limit && emitted >= *plan.limit);
             return more;
         });
         add_stats(stats, block_stats);

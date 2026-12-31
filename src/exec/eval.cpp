@@ -1,6 +1,10 @@
 #include "vex/exec/eval.hpp"
 
+#include "vex/exec/text.hpp"
+
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -65,6 +69,50 @@ Value comparison(Op op, const Value& a, const Value& b) {
     default:
         return Value::null();
     }
+}
+
+// A position or length argument, rounded towards zero; false for non-numbers.
+bool to_count(const Value& v, std::int64_t& out) noexcept {
+    double x;
+    if (!to_number(v, x) || std::isnan(x)) {
+        return false;
+    }
+    constexpr double kHuge = 1e18; // far beyond any text, safely inside int64
+    out = static_cast<std::int64_t>(std::clamp(x, -kHuge, kHuge));
+    return true;
+}
+
+Value call(const Node& n, EvalContext& ctx) {
+    const Value a = eval(*n.list[0], ctx);
+    if (a.type == Type::Null) {
+        return Value::null();
+    }
+    std::string_view text = a.text;
+    if (a.type != Type::String) {
+        std::string& formatted = ctx.make_string();
+        append_text(a, formatted);
+        text = formatted;
+    }
+    switch (n.function) {
+    case query::Function::Lower:
+    case query::Function::Upper: {
+        std::string& out = ctx.make_string();
+        n.function == query::Function::Lower ? append_lower(text, out) : append_upper(text, out);
+        return Value::of_string(out);
+    }
+    case query::Function::Length:
+        return Value::of_number(static_cast<double>(count_characters(text)));
+    case query::Function::Substr: {
+        std::int64_t start = 0;
+        std::int64_t length = std::int64_t{1} << 62;
+        if (!to_count(eval(*n.list[1], ctx), start) ||
+            (n.list.size() > 2 && !to_count(eval(*n.list[2], ctx), length))) {
+            return Value::null();
+        }
+        return Value::of_string(substring(text, start, length));
+    }
+    }
+    return Value::null();
 }
 
 Truth any_equal(const Value& a, const Node& n, EvalContext& ctx) {
@@ -224,6 +272,8 @@ Value eval(const Node& n, EvalContext& ctx) {
         return from_truth(low == Truth::True && high == Truth::True ? Truth::True
                                                                     : Truth::Unknown);
     }
+    case Op::Call:
+        return call(n, ctx);
     case Op::Match:
     case Op::NotMatch:
     case Op::Like: {

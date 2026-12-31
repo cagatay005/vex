@@ -44,6 +44,21 @@ bool aggregate_from_name(std::string_view name, AggregateFunc& out) noexcept {
     return true;
 }
 
+bool function_from_name(std::string_view name, Function& out) noexcept {
+    if (iequals(name, "LOWER")) {
+        out = Function::Lower;
+    } else if (iequals(name, "UPPER")) {
+        out = Function::Upper;
+    } else if (iequals(name, "LENGTH")) {
+        out = Function::Length;
+    } else if (iequals(name, "SUBSTR") || iequals(name, "SUBSTRING")) {
+        out = Function::Substr;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 class Parser {
 public:
     explicit Parser(std::string_view text) : tokens_(tokenize(text)) {}
@@ -104,13 +119,11 @@ public:
             } while (accept(TokenKind::Comma));
         }
         if (accept_keyword("LIMIT")) {
-            const Token& t = expect(TokenKind::Number, "row count");
-            std::uint64_t value = 0;
-            const auto res = std::from_chars(t.text.data(), t.text.data() + t.text.size(), value);
-            if (res.ec != std::errc{} || res.ptr != t.text.data() + t.text.size()) {
-                throw QueryError("LIMIT needs a non-negative integer", t.offset);
-            }
-            q.limit = value;
+            q.limit = row_count("LIMIT");
+        }
+        if (peek_word("OFFSET")) {
+            advance();
+            q.offset = row_count("OFFSET");
         }
         expect_end();
         return q;
@@ -153,6 +166,36 @@ private:
                              e->offset);
         }
         return e;
+    }
+
+    std::uint64_t row_count(const std::string& clause) {
+        const Token& t = expect(TokenKind::Number, "row count");
+        std::uint64_t value = 0;
+        const auto res = std::from_chars(t.text.data(), t.text.data() + t.text.size(), value);
+        if (res.ec != std::errc{} || res.ptr != t.text.data() + t.text.size()) {
+            throw QueryError(clause + " needs a non-negative integer", t.offset);
+        }
+        return value;
+    }
+
+    ExprPtr call(Function function, std::size_t at) {
+        expect(TokenKind::LParen, "'('");
+        std::vector<ExprPtr> arguments;
+        if (peek().kind != TokenKind::RParen) {
+            do {
+                arguments.push_back(expression());
+            } while (accept(TokenKind::Comma));
+        }
+        expect(TokenKind::RParen, "',' or ')'");
+        const std::size_t n = arguments.size();
+        if (function == Function::Substr ? n != 2 && n != 3 : n != 1) {
+            throw QueryError(std::string(function_name(function)) +
+                                 (function == Function::Substr
+                                      ? " takes a text, a start and optionally a length"
+                                      : " takes one argument"),
+                             at);
+        }
+        return limit_depth(make_call(function, std::move(arguments), at));
     }
 
     ExprPtr unary_node(UnaryOp op, ExprPtr operand, std::size_t at) {
@@ -408,7 +451,14 @@ private:
             return limit_depth(make_aggregate(func, std::move(arg), first.offset));
         }
         if (peek().kind == TokenKind::LParen) {
-            throw QueryError("unknown function '" + first.text + "'", first.offset);
+            Function function;
+            if (function_from_name(first.text, function)) {
+                return call(function, first.offset);
+            }
+            throw QueryError("unknown function '" + first.text +
+                                 "' (available: COUNT, SUM, AVG, MIN, MAX, LOWER, UPPER, LENGTH, "
+                                 "SUBSTR)",
+                             first.offset);
         }
         std::vector<std::string> path{first.text};
         while (accept(TokenKind::Dot)) {

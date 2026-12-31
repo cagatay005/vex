@@ -77,7 +77,7 @@ ExprPtr make_list_expr(ExprKind kind, ExprPtr value, std::vector<ExprPtr> list, 
     e->lhs = std::move(value);
     e->list = std::move(list);
     e->offset = offset;
-    e->depth = e->lhs->depth;
+    e->depth = e->lhs ? e->lhs->depth : 0;
     for (const auto& item : e->list) {
         e->depth = std::max(e->depth, item->depth);
     }
@@ -96,6 +96,12 @@ ExprPtr make_between(ExprPtr value, ExprPtr low, ExprPtr high, std::size_t offse
     bounds.push_back(std::move(low));
     bounds.push_back(std::move(high));
     return make_list_expr(ExprKind::Between, std::move(value), std::move(bounds), offset);
+}
+
+ExprPtr make_call(Function function, std::vector<ExprPtr> arguments, std::size_t offset) {
+    ExprPtr e = make_list_expr(ExprKind::Call, nullptr, std::move(arguments), offset);
+    e->function = function;
+    return e;
 }
 
 ExprPtr make_aggregate(AggregateFunc func, ExprPtr arg, std::size_t offset) {
@@ -117,6 +123,7 @@ ExprPtr clone(const Expr& expr) {
     e->unary_op = expr.unary_op;
     e->binary_op = expr.binary_op;
     e->func = expr.func;
+    e->function = expr.function;
     e->depth = expr.depth;
     if (expr.lhs) {
         e->lhs = clone(*expr.lhs);
@@ -164,6 +171,20 @@ const char* binary_op_name(BinaryOp op) noexcept {
         return "CONTAINS";
     case BinaryOp::Like:
         return "LIKE";
+    }
+    return "?";
+}
+
+const char* function_name(Function function) noexcept {
+    switch (function) {
+    case Function::Lower:
+        return "LOWER";
+    case Function::Upper:
+        return "UPPER";
+    case Function::Length:
+        return "LENGTH";
+    case Function::Substr:
+        return "SUBSTR";
     }
     return "?";
 }
@@ -277,6 +298,13 @@ std::string to_string(const Expr& expr) {
         }
         return out + "))";
     }
+    case ExprKind::Call: {
+        std::string out = std::string(function_name(expr.function)) + "(";
+        for (std::size_t i = 0; i < expr.list.size(); ++i) {
+            out += (i > 0 ? ", " : "") + to_string(*expr.list[i]);
+        }
+        return out + ")";
+    }
     case ExprKind::Between:
         return "(" + to_string(*expr.lhs) + " BETWEEN " + to_string(*expr.list[0]) + " AND " +
                to_string(*expr.list[1]) + ")";
@@ -340,6 +368,9 @@ std::string to_string(const Query& query) {
     }
     if (query.limit) {
         out += " LIMIT " + std::to_string(*query.limit);
+    }
+    if (query.offset > 0) {
+        out += " OFFSET " + std::to_string(query.offset);
     }
     return out;
 }

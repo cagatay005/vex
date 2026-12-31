@@ -91,6 +91,24 @@ TEST_CASE("parser: DISTINCT and HAVING") {
     CHECK(parse("SELECT distinct distinct FROM 'x'").distinct);
 }
 
+TEST_CASE("parser: functions and OFFSET") {
+    CHECK_EQ(roundtrip_expr("lower(a) = upper('x')"), std::string("(LOWER(a) = UPPER('x'))"));
+    CHECK_EQ(roundtrip_expr("Substring(a, 1 + 1)"), std::string("SUBSTR(a, (1 + 1))"));
+    CHECK_EQ(roundtrip_expr("length(substr(a, -3, 2)) * 2"),
+             std::string("(LENGTH(SUBSTR(a, -3, 2)) * 2)"));
+    CHECK_EQ(to_string(*clone(*parse_expression("upper(a)"))), std::string("UPPER(a)"));
+    CHECK_THROWS(parse_expression("lower()"));
+    CHECK_THROWS(parse_expression("lower(a, b)"));
+    CHECK_THROWS(parse_expression("substr(a)"));
+    CHECK_THROWS(parse_expression("substr(a, 1, 2, 3)"));
+    CHECK_THROWS(parse_expression("SUM(lower(MAX(a)))"));
+    CHECK_EQ(roundtrip_expr("lower + length"), std::string("(lower + length)")); // fields
+    const std::string text = "SELECT a FROM 'x' ORDER BY a LIMIT 5 OFFSET 10";
+    CHECK_EQ(to_string(parse(text)), text);
+    CHECK_EQ(parse("SELECT offset FROM 'x' offset 3").offset, std::uint64_t{3});
+    CHECK_EQ(error_offset("SELECT a FROM 'x' OFFSET -1"), std::size_t{25});
+}
+
 TEST_CASE("parser: field paths and aggregates") {
     auto e = parse_expression("http.request.status");
     CHECK(e->kind == ExprKind::Field);
@@ -102,7 +120,7 @@ TEST_CASE("parser: field paths and aggregates") {
     CHECK_EQ(roundtrip_expr("Avg(latency_ms) / 1000"), std::string("(AVG(latency_ms) / 1000)"));
     CHECK_THROWS(parse_expression("SUM(*)"));
     CHECK_THROWS(parse_expression("SUM(MAX(x))"));
-    CHECK_THROWS(parse_expression("lower(x)"));
+    CHECK_THROWS(parse_expression("nosuch(x)"));
 }
 
 TEST_CASE("parser: full query") {

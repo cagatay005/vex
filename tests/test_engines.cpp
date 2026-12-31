@@ -103,6 +103,12 @@ std::string random_operand(std::mt19937& rng) {
 }
 
 std::string random_condition(std::mt19937& rng, int depth) {
+    if (rng() % 12 == 0) {
+        const char* calls[] = {"lower(s) =~ 'err'", "upper(s) = 'ALPHA'", "length(s) > 5",
+                               "substr(s, -5) IN ('imeout', 'reset', 'eset')", "lower(a) = 'true'",
+                               "substr(_line, 3, 1) BETWEEN 'a' AND 'b'"};
+        return calls[rng() % 6];
+    }
     const int pick = static_cast<int>(rng() % (depth > 2 ? 8 : 12));
     const char* ops[] = {"=", "!=", "<", "<=", ">", ">="};
     switch (pick) {
@@ -146,7 +152,10 @@ std::string random_condition(std::mt19937& rng, int depth) {
 
 std::string random_query(std::mt19937& rng) {
     std::string where = rng() % 6 == 0 ? "" : " WHERE " + random_condition(rng, 0);
-    switch (rng() % 7) {
+    switch (rng() % 8) {
+    case 7:
+        return "SELECT lower(s), substr(s, 2, 3) AS p, length(a) FROM 'd.jsonl'" + where +
+               " ORDER BY upper(s) DESC, p, a LIMIT 15 OFFSET " + std::to_string(rng() % 30);
     case 4:
         return "SELECT s, COUNT(DISTINCT a) AS d, COUNT(DISTINCT n.x), COUNT(DISTINCT b * 0) "
                "FROM 'd.jsonl'" + where + " GROUP BY s HAVING d > " + std::to_string(rng() % 9) +

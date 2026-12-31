@@ -48,6 +48,7 @@ enum class Op : std::uint8_t {
     Like,     // pattern: anchored regex
     In,       // a IN (...): `set` when every candidate is a literal, else `list`
     Between,  // a BETWEEN list[0] AND list[1]
+    Call,     // function(list...)
     Contains, // pattern set when the needle is a literal, else b is evaluated
 };
 
@@ -77,6 +78,7 @@ struct Node {
     std::shared_ptr<const Pattern> pattern;
     std::vector<std::unique_ptr<Node>> list;
     std::shared_ptr<const InSet> set;
+    query::Function function = query::Function::Lower; // Call
 };
 using NodePtr = std::unique_ptr<Node>;
 
@@ -115,7 +117,9 @@ struct Plan {
     std::size_t visible_columns = 0;
 
     std::vector<SortKey> sort;
+    // Rows needed, including the `offset` first ones, which are dropped at the end.
     std::optional<std::uint64_t> limit;
+    std::uint64_t offset = 0;
 };
 
 struct PlanOptions {

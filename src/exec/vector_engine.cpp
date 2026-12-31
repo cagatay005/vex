@@ -502,6 +502,7 @@ private:
         active.for_each([&](std::size_t i) {
             ctx_.fields = values_.data() + i * slots_;
             ctx_.line = lines_[i];
+            ctx_.begin_record();
             const Truth t = truth(eval(node, ctx_));
             if (t == Truth::True) {
                 r.t.set(i);
@@ -565,6 +566,7 @@ private:
             selected.for_each([&](std::size_t i) {
                 ctx_.fields = values_.data() + i * slots_;
                 ctx_.line = lines_[i];
+                ctx_.begin_record();
                 for (std::size_t k = 0; k < keys_.size(); ++k) {
                     keys_[k] = eval(*plan_.group_keys[k], ctx_);
                 }
@@ -596,6 +598,7 @@ private:
             selected.for_each([&](std::size_t i) {
                 ctx_.fields = values_.data() + i * slots_;
                 ctx_.line = lines_[i];
+                ctx_.begin_record();
                 agg_update(spec.func, out_.aggs[group_[i]][a], eval(*spec.arg, ctx_));
             });
         }
@@ -609,6 +612,7 @@ private:
             }
             ctx_.fields = values_.data() + i * slots_;
             ctx_.line = lines_[i];
+            ctx_.begin_record();
             if (top_.rejects(ctx_)) {
                 return;
             }

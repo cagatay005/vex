@@ -1,9 +1,13 @@
 #include "exec_helpers.hpp"
 #include "test.hpp"
 
+#include "vex/exec/text.hpp"
 #include "vex/query/error.hpp"
 
+#include <algorithm>
 #include <string>
+#include <string_view>
+#include <vector>
 
 using vex::test::run_csv;
 
@@ -79,6 +83,104 @@ TEST_CASE("exec: strings with leading zeros compare as numbers") {
                  std::string("h\n08\n10\n"));
         CHECK_EQ(run_csv("SELECT h FROM 'x.jsonl' WHERE h = 7", data, engine), std::string("h\n07\n"));
         CHECK_EQ(run_csv("SELECT h FROM 'x.jsonl' WHERE h = '7'", data, engine), std::string("h\n"));
+    }
+}
+
+TEST_CASE("exec: text functions") {
+    using namespace vex::exec;
+    auto lower = [](std::string_view s) {
+        std::string out;
+        append_lower(s, out);
+        return out;
+    };
+    auto upper = [](std::string_view s) {
+        std::string out;
+        append_upper(s, out);
+        return out;
+    };
+    CHECK_EQ(lower("ABC xyz-09 ÇĞÖŞÜİI"), std::string("abc xyz-09 çğöşüii"));
+    CHECK_EQ(upper("çğöşüıiß€"), std::string("ÇĞÖŞÜIIß€"));
+    CHECK_EQ(lower("ЖЁΩŽŸ"), std::string("жёωžÿ"));
+    CHECK_EQ(upper("жёωžÿ"), std::string("ЖЁΩŽŸ"));
+    CHECK_EQ(lower("\xC3"), std::string("\xC3")); // broken UTF-8 passes through
+    // substring against a direct definition, for every small argument.
+    const std::string_view texts[] = {"", "a", "hçllo", "€xü"};
+    for (const auto text : texts) {
+        std::vector<std::string> chars;
+        for (const char c : text) {
+            if ((static_cast<unsigned char>(c) & 0xC0) == 0x80) {
+                chars.back() += c;
+            } else {
+                chars.emplace_back(1, c);
+            }
+        }
+        const int n = static_cast<int>(chars.size());
+        CHECK_EQ(count_characters(text), chars.size());
+        for (int start = -8; start <= 8; ++start) {
+            for (int length = -1; length <= 12; ++length) {
+                const int first = start < 0 ? n + 1 + start : start;
+                std::string want;
+                for (int i = 1; i <= n; ++i) {
+                    if (i >= first && i < first + length) {
+                        want += chars[static_cast<std::size_t>(i - 1)];
+                    }
+                }
+                CHECK_EQ(std::string(substring(text, start, length)), want);
+            }
+            const std::int64_t huge = std::int64_t{1} << 62;
+            const int first = start < 0 ? n + 1 + start : start;
+            CHECK_EQ(count_characters(substring(text, start, huge)),
+                     static_cast<std::size_t>(std::clamp(n + 1 - std::max(first, 1), 0, n)));
+        }
+        CHECK_EQ(substring(text, -(std::int64_t{1} << 60), 5), std::string_view());
+        CHECK_EQ(substring(text, std::int64_t{1} << 60, std::int64_t{1} << 62), std::string_view());
+    }
+
+    for (const auto engine : {Engine::Row, Engine::Vector}) {
+        CHECK_EQ(run_csv("SELECT DISTINCT lower(level), substr(service, 1, 2) AS s FROM 'x.jsonl' "
+                         "WHERE upper(service) IN ('AUTH', 'SEARCH') ORDER BY s, 1",
+                         kLogs, engine),
+                 std::string("LOWER(level),s\nerror,au\ninfo,au\nwarn,se\n"));
+        CHECK_EQ(run_csv("SELECT substr(status, 1, 1) AS class, COUNT(*), upper(MIN(service)) "
+                         "FROM 'x.jsonl' GROUP BY substr(status, 1, 1) HAVING length(MAX(service)) > 3 "
+                         "ORDER BY class",
+                         kLogs, engine),
+                 std::string("class,COUNT(*),UPPER(MIN(service))\n2,2,AUTH\n4,1,SEARCH\n5,2,AUTH\n"
+                             ",1,BILLING\n"));
+        CHECK_EQ(run_csv("SELECT length(nope), length(ms), substr(level, 'x') FROM 'x.jsonl' LIMIT 1",
+                         kLogs, engine),
+                 std::string("LENGTH(nope),LENGTH(ms),\"SUBSTR(level, 'x')\"\n,2,\n"));
+    }
+}
+
+TEST_CASE("exec: OFFSET") {
+    std::string data;
+    for (int i = 0; i < 50; ++i) {
+        data += "{\"i\":" + std::to_string(i) + "}\n";
+    }
+    for (const auto engine : {vex::exec::Engine::Row, vex::exec::Engine::Vector}) {
+        for (const unsigned threads : {1u, 4u}) {
+            for (const auto run : {&run_csv, &vex::test::run_stream_csv}) {
+                CHECK_EQ(run("SELECT i FROM 'x.jsonl' LIMIT 3 OFFSET 7", data, engine, threads, nullptr),
+                         std::string("i\n7\n8\n9\n"));
+                CHECK_EQ(run("SELECT i FROM 'x.jsonl' OFFSET 48", data, engine, threads, nullptr),
+                         std::string("i\n48\n49\n"));
+                CHECK_EQ(run("SELECT i FROM 'x.jsonl' LIMIT 0 OFFSET 5", data, engine, threads, nullptr),
+                         std::string("i\n"));
+                CHECK_EQ(run("SELECT i FROM 'x.jsonl' LIMIT 18446744073709551615 OFFSET 49", data,
+                             engine, threads, nullptr),
+                         std::string("i\n49\n"));
+                CHECK_EQ(run("SELECT i FROM 'x.jsonl' LIMIT 5 OFFSET 500", data, engine, threads,
+                             nullptr),
+                         std::string("i\n"));
+            }
+            CHECK_EQ(run_csv("SELECT i FROM 'x.jsonl' ORDER BY i DESC LIMIT 2 OFFSET 3", data, engine,
+                             threads),
+                     std::string("i\n46\n45\n"));
+            CHECK_EQ(run_csv("SELECT i > 24 AS b, COUNT(*) FROM 'x.jsonl' GROUP BY i > 24 LIMIT 5 OFFSET 1",
+                             data, engine, threads),
+                     std::string("b,COUNT(*)\ntrue,25\n"));
+        }
     }
 }
 

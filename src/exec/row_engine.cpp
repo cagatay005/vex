@@ -118,6 +118,7 @@ private:
                 continue;
             }
             ctx_.line = line;
+            ctx_.begin_record();
             if (plan_.where && !passes(*plan_.where, ctx_)) {
                 continue;
             }
@@ -139,6 +140,7 @@ private:
         }
         for (std::size_t r = 0; r < count; ++r) {
             const char* record = data.data() + r * size;
+            ctx_.begin_record();
             ++out_.stats.records;
             for (std::size_t i = 0; i < binary_fields_.size(); ++i) {
                 fields_[i] = binary_value(record, *binary_fields_[i]);

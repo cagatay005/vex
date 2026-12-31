@@ -65,6 +65,7 @@ TEST_CASE("pipe: blocks give the result of the whole input") {
         for (const char* query :
              {"SELECT k, COUNT(*), MIN(s) FROM '-' GROUP BY k", "SELECT s FROM '-' WHERE k = 2",
               "SELECT s FROM '-' WHERE k > 1 LIMIT 3", "SELECT s FROM '-' LIMIT 0",
+              "SELECT upper(s) FROM '-' OFFSET 20", "SELECT s FROM '-' LIMIT 3 OFFSET 30",
               "SELECT s, k FROM '-' ORDER BY k, s DESC LIMIT 4", "SELECT COUNT(*) FROM '-'",
               "SELECT line FROM '-' FORMAT lines WHERE line CONTAINS '\xC3\xA7'"}) {
             const auto plan = vex::exec::make_plan(vex::query::parse(query));

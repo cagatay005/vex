@@ -9,7 +9,7 @@
 
 namespace vex::query {
 
-enum class ExprKind { Literal, Field, Unary, Binary, Aggregate, In, Between };
+enum class ExprKind { Literal, Field, Unary, Binary, Aggregate, In, Between, Call };
 
 enum class LiteralKind { Null, Bool, Number, String };
 
@@ -36,6 +36,8 @@ enum class BinaryOp {
 
 enum class AggregateFunc { Count, Sum, Avg, Min, Max, CountDistinct };
 
+enum class Function { Lower, Upper, Length, Substr };
+
 struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
 
@@ -61,7 +63,8 @@ struct Expr {
     // tested by In and Between
     ExprPtr lhs;
     ExprPtr rhs; // Binary right
-    std::vector<ExprPtr> list; // In: the candidates; Between: {low, high}
+    std::vector<ExprPtr> list; // In: the candidates; Between: {low, high}; Call: arguments
+    Function function = Function::Lower; // Call
 
     AggregateFunc func = AggregateFunc::Count; // Aggregate
 
@@ -92,6 +95,7 @@ struct Query {
     ExprPtr having; // may be null
     std::vector<OrderItem> order_by;
     std::optional<std::uint64_t> limit;
+    std::uint64_t offset = 0; // rows to skip
 };
 
 // Builders used by the parser and by tests.
@@ -103,6 +107,7 @@ ExprPtr make_unary(UnaryOp op, ExprPtr operand, std::size_t offset = 0);
 ExprPtr make_binary(BinaryOp op, ExprPtr lhs, ExprPtr rhs, std::size_t offset = 0);
 ExprPtr make_in(ExprPtr value, std::vector<ExprPtr> candidates, std::size_t offset = 0);
 ExprPtr make_between(ExprPtr value, ExprPtr low, ExprPtr high, std::size_t offset = 0);
+ExprPtr make_call(Function function, std::vector<ExprPtr> arguments, std::size_t offset = 0);
 ExprPtr make_aggregate(AggregateFunc func, ExprPtr arg, std::size_t offset = 0);
 
 ExprPtr clone(const Expr& expr);
@@ -112,6 +117,7 @@ std::string to_string(const Expr& expr);
 std::string to_string(const Query& query);
 
 const char* binary_op_name(BinaryOp op) noexcept;
+const char* function_name(Function function) noexcept;
 const char* aggregate_name(AggregateFunc func) noexcept;
 
 bool contains_aggregate(const Expr& expr) noexcept;

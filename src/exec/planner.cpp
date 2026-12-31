@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <limits>
 
 namespace vex::exec {
 
@@ -219,7 +220,13 @@ public:
         for (const auto& item : q_.order_by) {
             plan_.sort.push_back({resolve_order_column(*item.expr), item.descending});
         }
-        plan_.limit = q_.limit;
+        plan_.offset = q_.offset;
+        if (q_.limit) {
+            const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+            plan_.limit = *q_.limit == 0                     ? 0
+                          : *q_.limit > most - q_.offset ? most
+                                                             : *q_.limit + q_.offset;
+        }
         return std::move(plan_);
     }
 
@@ -463,6 +470,14 @@ private:
             return in_node(e, post);
         case ExprKind::Between:
             return between_node(e, post);
+        case ExprKind::Call: {
+            auto n = make_node(Op::Call);
+            n->function = e.function;
+            for (const auto& argument : e.list) {
+                n->list.push_back(compile(*argument, post));
+            }
+            return n;
+        }
         }
         throw QueryError("unsupported expression", e.offset);
     }
@@ -652,6 +667,13 @@ std::string to_string(const Node& n) {
         }
         return out + "))";
     }
+    case Op::Call: {
+        std::string out = std::string(query::function_name(n.function)) + "(";
+        for (std::size_t i = 0; i < n.list.size(); ++i) {
+            out += (i > 0 ? ", " : "") + to_string(*n.list[i]);
+        }
+        return out + ")";
+    }
     case Op::Between:
         return "(" + to_string(*n.a) + " BETWEEN " + to_string(*n.list[0]) + " AND " +
                to_string(*n.list[1]) + ")";
@@ -734,7 +756,10 @@ std::string explain(const Plan& plan) {
                "\n";
     }
     if (plan.limit) {
-        out += "limit:      " + std::to_string(*plan.limit) + "\n";
+        out += "limit:      " + std::to_string(*plan.limit - std::min(*plan.limit, plan.offset)) + "\n";
+    }
+    if (plan.offset > 0) {
+        out += "offset:     " + std::to_string(plan.offset) + "\n";
     }
     return out;
 }
