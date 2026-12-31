@@ -1,12 +1,12 @@
 #pragma once
 
+#include "vex/exec/distinct_set.hpp"
 #include "vex/exec/value.hpp"
 #include "vex/query/ast.hpp"
 
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 namespace vex::exec {
@@ -48,7 +48,7 @@ struct AggState {
     bool has_string = false;
     std::string min_string;
     std::string max_string;
-    std::unique_ptr<std::unordered_set<std::string>> distinct; // keys from append_key
+    std::unique_ptr<DistinctSet> distinct;
 };
 
 // COUNT(*) for one row.

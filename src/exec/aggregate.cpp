@@ -1,7 +1,5 @@
 #include "vex/exec/aggregate.hpp"
 
-#include "vex/exec/group_table.hpp"
-
 #include <cmath>
 #include <utility>
 
@@ -125,14 +123,9 @@ namespace {
 
 void add_distinct(AggState& s, const Value& v) {
     if (!s.distinct) {
-        s.distinct = std::make_unique<std::unordered_set<std::string>>();
+        s.distinct = std::make_unique<DistinctSet>();
     }
-    thread_local std::string key;
-    key.clear();
-    append_key(v, key);
-    if (s.distinct->find(key) == s.distinct->end()) {
-        s.distinct->insert(key);
-    }
+    s.distinct->add(v);
 }
 
 } // namespace
@@ -205,10 +198,7 @@ void agg_update(AggregateFunc func, AggState& s, const Value& v) {
 void agg_merge(AggregateFunc func, AggState& into, AggState&& from) {
     if (func == AggregateFunc::CountDistinct) {
         if (from.distinct && into.distinct) {
-            if (from.distinct->size() > into.distinct->size()) {
-                std::swap(from.distinct, into.distinct);
-            }
-            into.distinct->merge(*from.distinct);
+            into.distinct->merge(std::move(*from.distinct));
         } else if (from.distinct) {
             into.distinct = std::move(from.distinct);
         }

@@ -146,7 +146,8 @@ vex cpu                        # algılanan SIMD seviyesi
 | `--stats` | taranan bayt, satır, eşleşme ve hız bilgisini stderr'e yaz |
 
 Ortam değişkenleri: `VEX_ISA=sse2` SIMD seviyesini seçer, `VEX_JIT=0` JIT'i kapatır
-(DFA yorumlayıcısı kullanılır).
+(DFA yorumlayıcısı kullanılır), `VEX_IO=mmap|read` dosyaları haritalar ya da bloklar
+halinde okur (varsayılan Windows'ta `read`, Linux'ta `mmap`).
 
 ### grep gibi kullanım ve hata mesajları
 

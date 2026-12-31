@@ -20,6 +20,7 @@ add_library(vex_core STATIC
   exec/eval.cpp
   exec/aggregate.cpp
   exec/group_table.cpp
+  exec/distinct_set.cpp
   exec/row_engine.cpp
   exec/executor.cpp
   exec/output.cpp

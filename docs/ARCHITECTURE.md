@@ -73,6 +73,16 @@ records. Chunks without any quote use the same line-based paths as JSONL.
 A value differs from its raw text only where `""` stands for `"`, so a prefilter literal
 without a quote must appear verbatim in the record.
 
+## Reading files
+
+On Linux files are mapped. On Windows a mapping is expensive: every 4 KiB page faults on
+first use, and unmapping a large file takes long after the query is done, on one thread.
+There each worker opens the file itself and reads its byte range into a reused 1 MiB buffer
+(`scan_disk` in `executor.cpp`). A range stands for the lines that *start* in it: the worker
+skips the line that began before the range and reads on to the end of its last line, so no
+pass over the file is needed to divide it. CSV files are always mapped, because where a
+record starts depends on the quotes before it.
+
 ## Standard input
 
 `io::StandardInput` reads on its own thread. `execute_pipe` takes whatever has arrived,

@@ -74,6 +74,16 @@ kayıtlar çıkar. Hiç tırnak içermeyen parçalar JSONL ile aynı satır yoll
 Bir değer ham metninden yalnızca `""` yerine `"` geldiğinde farklıdır. Tırnak içermeyen bir
 ön filtre literali bu yüzden kayıtta aynen geçmek zorundadır.
 
+## Dosya okuma
+
+Linux'ta dosyalar haritalanır. Windows'ta haritalama pahalıdır: 4 KiB'lık her sayfa ilk
+kullanımda sayfa hatası verir, büyük bir dosyanın haritasını kaldırmak da sorgu bittikten
+sonra tek iş parçacığında uzun sürer. Orada her iş parçacığı dosyayı kendisi açar ve kendi
+bayt aralığını, yeniden kullanılan 1 MiB'lık bir tampona okur (`executor.cpp`,
+`scan_disk`). Aralık, içinde *başlayan* satırları temsil eder: aralıktan önce başlamış satır
+atlanır, son satırın sonuna kadar okunur; dosyayı bölmek için ayrı bir geçiş gerekmez. CSV
+dosyaları her zaman haritalanır, çünkü bir kaydın nerede başladığı önceki tırnaklara bağlıdır.
+
 ## Standart girdi
 
 `io::StandardInput` ayrı bir iş parçacığında okur. `execute_pipe` o ana kadar geleni alır,

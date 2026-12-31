@@ -146,7 +146,8 @@ vex cpu                        # detected SIMD level
 | `--stats` | print bytes scanned, lines, matches and throughput to stderr |
 
 Environment variables: `VEX_ISA=sse2` selects the SIMD level, `VEX_JIT=0` turns the JIT
-off (the DFA interpreter is used instead).
+off (the DFA interpreter is used instead), `VEX_IO=mmap|read` maps files or reads them in
+blocks (the default is `read` on Windows and `mmap` on Linux).
 
 ### grep-style use and error messages
 
