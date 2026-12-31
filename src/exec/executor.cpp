@@ -233,6 +233,9 @@ void scan_with(const Plan& plan, const ExecOptions& options, std::string_view da
     }
 }
 
+Partial scan_pieces(const Plan& plan, const std::vector<std::string_view>& pieces,
+                    const ExecOptions& options);
+
 } // namespace
 
 ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& options,
@@ -242,7 +245,15 @@ ResultTable execute(const Plan& plan, std::string_view data, const ExecOptions& 
 
 ResultTable execute(const Plan& plan, const std::vector<Input>& inputs, const ExecOptions& options,
                     ExecStats& stats) {
-    const auto pieces = contents(plan, inputs);
+    Partial total = scan_pieces(plan, contents(plan, inputs), options);
+    stats = total.stats;
+    return finalize(plan, std::move(total));
+}
+
+namespace {
+
+Partial scan_pieces(const Plan& plan, const std::vector<std::string_view>& pieces,
+                    const ExecOptions& options) {
     const unsigned threads = thread_count(options, total_size(pieces));
 
     Partial total;
@@ -292,9 +303,10 @@ ResultTable execute(const Plan& plan, const std::vector<Input>& inputs, const Ex
             partials[i] = Partial{}; // release what this chunk held
         }
     }
-    stats = total.stats;
-    return finalize(plan, std::move(total));
+    return total;
 }
+
+} // namespace
 
 bool streamable(const Plan& plan) noexcept {
     return !plan.aggregate && plan.sort.empty();
@@ -311,6 +323,9 @@ void add_stats(ExecStats& into, const ExecStats& from) {
     into.matched += from.matched;
 }
 
+void stream_pieces(const Plan& plan, const std::vector<std::string_view>& pieces,
+                   const ExecOptions& options, ExecStats& stats, const RowSink& sink);
+
 } // namespace
 
 void execute_stream(const Plan& plan, std::string_view data, const ExecOptions& options,
@@ -320,8 +335,14 @@ void execute_stream(const Plan& plan, std::string_view data, const ExecOptions& 
 
 void execute_stream(const Plan& plan, const std::vector<Input>& inputs, const ExecOptions& options,
                     ExecStats& stats, const RowSink& sink) {
+    stream_pieces(plan, contents(plan, inputs), options, stats, sink);
+}
+
+namespace {
+
+void stream_pieces(const Plan& plan, const std::vector<std::string_view>& pieces,
+                   const ExecOptions& options, ExecStats& stats, const RowSink& sink) {
     stats = ExecStats{};
-    const auto pieces = contents(plan, inputs);
     const std::size_t bytes = total_size(pieces);
     const unsigned threads = thread_count(options, bytes);
     // Bounded chunks keep the rows held in memory bounded too.
@@ -442,6 +463,95 @@ void execute_stream(const Plan& plan, const std::vector<Input>& inputs, const Ex
     }
     if (sink_error) {
         std::rethrow_exception(sink_error);
+    }
+}
+
+// Cuts a byte stream into blocks of complete records.
+class PipeBlocks {
+public:
+    PipeBlocks(const Plan& plan, const ByteSource& source) : plan_(plan), source_(source) {}
+
+    // The next block, valid until the next call; false at the end of the input.
+    bool next(std::string_view& block) {
+        buffer_.erase(0, used_);
+        searched_ -= std::min(searched_, used_);
+        used_ = 0;
+        while (!finished_) {
+            finished_ = !source_(buffer_);
+            if (!started_) {
+                if (buffer_.size() < 3 && !finished_) {
+                    continue; // too short to rule out a byte order mark
+                }
+                started_ = true;
+                if (plan_.format != SourceFormat::Binary) {
+                    const auto text = scan::text_content(buffer_, "standard input");
+                    buffer_.erase(0, buffer_.size() - text.size());
+                }
+            }
+            used_ = finished_ ? buffer_.size() : complete();
+            if (used_ > 0) {
+                block = std::string_view(buffer_).substr(0, used_);
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    // Length of the complete records at the start of the buffer.
+    std::size_t complete() {
+        if (plan_.format == SourceFormat::Binary) {
+            return buffer_.size() / plan_.schema.record_size * plan_.schema.record_size;
+        }
+        // Look only at new bytes, so a very long line is not searched again and again.
+        const std::size_t nl = std::string_view(buffer_).substr(searched_).rfind('\n');
+        const std::size_t length = nl == std::string_view::npos ? 0 : searched_ + nl + 1;
+        searched_ = buffer_.size();
+        return length;
+    }
+
+    const Plan& plan_;
+    const ByteSource& source_;
+    std::string buffer_;
+    std::size_t used_ = 0;     // bytes of the block returned last
+    std::size_t searched_ = 0; // bytes known to hold no newline after the last block
+    bool started_ = false;
+    bool finished_ = false;
+};
+
+} // namespace
+
+ResultTable execute_pipe(const Plan& plan, const ByteSource& source, const ExecOptions& options,
+                         ExecStats& stats) {
+    PipeBlocks blocks(plan, source);
+    Partial total;
+    std::string_view block;
+    while (blocks.next(block)) {
+        merge_partial(plan, total, scan_pieces(plan, {block}, options));
+    }
+    stats = total.stats;
+    return finalize(plan, std::move(total));
+}
+
+void execute_pipe_stream(const Plan& plan, const ByteSource& source, const ExecOptions& options,
+                         ExecStats& stats, const RowSink& sink,
+                         const std::function<void()>& after_block) {
+    stats = ExecStats{};
+    std::uint64_t emitted = 0;
+    bool more = !plan.limit || *plan.limit > 0;
+    PipeBlocks blocks(plan, source);
+    std::string_view block;
+    while (more && blocks.next(block)) {
+        ExecStats block_stats;
+        stream_pieces(plan, {block}, options, block_stats, [&](std::vector<Cell>&& row) {
+            ++emitted;
+            more = sink(std::move(row)) && !(plan.limit && emitted >= *plan.limit);
+            return more;
+        });
+        add_stats(stats, block_stats);
+        if (after_block) {
+            after_block();
+        }
     }
 }
 

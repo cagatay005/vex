@@ -55,6 +55,9 @@ SourceFormat resolve_format(const query::Query& q, const PlanOptions& options) {
         }
         throw QueryError("unknown format '" + name + "' (use jsonl, lines or binary)", 0);
     }
+    if (is_standard_input(q.source)) {
+        return q.schema.empty() ? SourceFormat::Jsonl : SourceFormat::Binary;
+    }
     if (ends_with(q.source, ".jsonl") || ends_with(q.source, ".ndjson") ||
         ends_with(q.source, ".json")) {
         return SourceFormat::Jsonl;
@@ -140,8 +143,9 @@ public:
             try {
                 plan_.schema = load_schema(schema_path);
             } catch (const SchemaError& e) {
-                if (q.schema.empty() && io::has_wildcard(q.source)) {
-                    throw QueryError("a file pattern of binary files needs an explicit schema: "
+                if (q.schema.empty() &&
+                    (io::has_wildcard(q.source) || is_standard_input(q.source))) {
+                    throw QueryError("binary data from a file pattern or standard input needs an explicit schema: "
                                      "FROM '...' SCHEMA 'path'",
                                      0);
                 }

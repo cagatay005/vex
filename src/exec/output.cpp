@@ -296,6 +296,16 @@ void ResultWriter::add(std::vector<Cell>&& row) {
     }
 }
 
+void ResultWriter::flush() {
+    if (format_ == OutputFormat::Table) {
+        return;
+    }
+    flush_buffer();
+    if (std::fflush(out_) != 0) {
+        throw WriteError(errno);
+    }
+}
+
 void ResultWriter::finish() {
     if (format_ == OutputFormat::Table) {
         buffer_ += render_table(table_);

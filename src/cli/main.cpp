@@ -3,6 +3,7 @@
 #include "vex/exec/plan.hpp"
 #include "vex/io/file_pattern.hpp"
 #include "vex/io/mapped_file.hpp"
+#include "vex/io/standard_input.hpp"
 #include "vex/query/error.hpp"
 #include "vex/query/parser.hpp"
 #include "vex/scan/encoding.hpp"
@@ -45,6 +46,7 @@ void print_usage(std::FILE* out) {
         "  vex --version\n"
         "\n"
         "'file' and <file> may contain * and ? to read several files: 'logs/*.jsonl'\n"
+        "'-' reads standard input (JSONL unless FORMAT says otherwise)\n"
         "\n"
         "options:\n"
         "  -o, --output=table|csv|json|jsonl   result format (default: table)\n"
@@ -152,6 +154,28 @@ void check_unchanged(const vex::io::MappedFile& file, const std::string& path) {
     }
 }
 
+// Lines and bytes of standard input.
+std::size_t count_standard_input(std::size_t& bytes) {
+    vex::io::StandardInput input;
+    std::string block;
+    std::size_t newlines = 0;
+    std::size_t size = 0;
+    char last = '\n';
+    std::string head; // a byte order mark may arrive in pieces
+    while (input.read(block)) {
+        if (head.size() < 2) {
+            head += block.substr(0, 2 - head.size());
+            (void)vex::scan::text_content(head, "standard input"); // throws for UTF-16
+        }
+        newlines += vex::simd::count_newlines(block.data(), block.size());
+        size += block.size();
+        last = block.back();
+        block.clear();
+    }
+    bytes += size;
+    return newlines + (last != '\n' ? 1 : 0);
+}
+
 int run_count(const Options& o) {
     if (o.positional.empty()) {
         print_usage(stderr);
@@ -174,6 +198,12 @@ int run_count(const Options& o) {
     }
     for (const auto& path : paths) {
         try {
+            if (vex::exec::is_standard_input(path)) {
+                const std::size_t lines = count_standard_input(total_bytes);
+                total_lines += lines;
+                std::printf("%zu -\n", lines);
+                continue;
+            }
             const auto file = vex::io::MappedFile::open(path);
             const std::size_t lines = vex::scan::count_lines(vex::scan::text_content(file.view(), path));
             check_unchanged(file, path);
@@ -239,7 +269,8 @@ int run_query(const Options& o) {
 
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    const auto paths = vex::io::expand_path(plan.source);
+    const bool piped = vex::exec::is_standard_input(plan.source);
+    const auto paths = piped ? std::vector<std::string>{} : vex::io::expand_path(plan.source);
     std::vector<vex::io::MappedFile> files;
     std::vector<vex::exec::Input> inputs;
     for (const auto& path : paths) {
@@ -260,7 +291,24 @@ int run_query(const Options& o) {
         plan.column_names.begin(),
         plan.column_names.begin() + static_cast<std::ptrdiff_t>(plan.visible_columns));
     vex::exec::ResultWriter writer(stdout, o.output, std::move(columns));
-    if (vex::exec::streamable(plan)) {
+    if (piped) {
+        vex::io::StandardInput input;
+        const vex::exec::ByteSource source = [&](std::string& out) { return input.read(out); };
+        if (vex::exec::streamable(plan)) {
+            vex::exec::execute_pipe_stream(
+                plan, source, exec, stats,
+                [&](std::vector<vex::exec::Cell>&& row) {
+                    writer.add(std::move(row));
+                    return true;
+                },
+                [&] { writer.flush(); });
+        } else {
+            auto result = vex::exec::execute_pipe(plan, source, exec, stats);
+            for (auto& row : result.rows) {
+                writer.add(std::move(row));
+            }
+        }
+    } else if (vex::exec::streamable(plan)) {
         // Rows are final as soon as they are found: write them while scanning.
         // Rows read after the file shrank are never written: the damage flag is
         // set before the first zero byte can be read.

@@ -37,6 +37,7 @@ class ResultWriter {
 public:
     ResultWriter(std::FILE* out, OutputFormat format, std::vector<std::string> columns);
     void add(std::vector<Cell>&& row);
+    void flush();  // writes the rows added so far (not for tables); throws WriteError
     void finish(); // writes the rest and flushes; throws WriteError on failure
 
 private:

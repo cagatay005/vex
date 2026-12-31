@@ -109,4 +109,19 @@ void execute_stream(const Plan& plan, const std::vector<Input>& inputs, const Ex
 void execute_stream(const Plan& plan, std::string_view data, const ExecOptions& options,
                     ExecStats& stats, const RowSink& sink);
 
+// Appends at least one more byte of a stream to `out`, or returns false at its end.
+using ByteSource = std::function<bool(std::string& out)>;
+
+// execute() and execute_stream() for an input of unknown length, such as a pipe. The
+// complete records that have arrived are processed as one block, then the next ones;
+// only an unfinished record is carried over. The result is that of the whole input,
+// however it was divided. `after_block` is called when the rows of a block were handed
+// to `sink`, so that they can be shown before more input arrives. Reading stops once
+// LIMIT is reached or `sink` returns false.
+ResultTable execute_pipe(const Plan& plan, const ByteSource& source, const ExecOptions& options,
+                         ExecStats& stats);
+void execute_pipe_stream(const Plan& plan, const ByteSource& source, const ExecOptions& options,
+                         ExecStats& stats, const RowSink& sink,
+                         const std::function<void()>& after_block = {});
+
 } // namespace vex::exec

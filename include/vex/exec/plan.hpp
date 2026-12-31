@@ -118,6 +118,9 @@ struct PlanOptions {
     std::string format; // overrides the FORMAT clause / file extension when set
 };
 
+// FROM '-' reads standard input. Its format is JSONL unless FORMAT says otherwise.
+inline bool is_standard_input(const std::string& source) { return source == "-"; }
+
 // Validates and compiles a parsed query. Throws query::QueryError.
 Plan make_plan(const query::Query& query, const PlanOptions& options = {});
 
