@@ -1,6 +1,9 @@
 #include "vex/exec/aggregate.hpp"
 
+#include "vex/exec/group_table.hpp"
+
 #include <cmath>
+#include <utility>
 
 namespace vex::exec {
 
@@ -118,8 +121,27 @@ double ExactSum::value() const {
     return hi;
 }
 
+namespace {
+
+void add_distinct(AggState& s, const Value& v) {
+    if (!s.distinct) {
+        s.distinct = std::make_unique<std::unordered_set<std::string>>();
+    }
+    thread_local std::string key;
+    key.clear();
+    append_key(v, key);
+    if (s.distinct->find(key) == s.distinct->end()) {
+        s.distinct->insert(key);
+    }
+}
+
+} // namespace
+
 void agg_update_number(AggregateFunc func, AggState& s, const Num& x) {
     switch (func) {
+    case AggregateFunc::CountDistinct:
+        add_distinct(s, Value::of_num(x));
+        return;
     case AggregateFunc::Count:
         ++s.count;
         return;
@@ -155,6 +177,10 @@ void agg_update(AggregateFunc func, AggState& s, const Value& v) {
         ++s.count;
         return;
     }
+    if (func == AggregateFunc::CountDistinct) {
+        add_distinct(s, v);
+        return;
+    }
     Num x;
     if (to_num(v, x)) {
         agg_update_number(func, s, x);
@@ -176,7 +202,18 @@ void agg_update(AggregateFunc func, AggState& s, const Value& v) {
     }
 }
 
-void agg_merge(AggregateFunc func, AggState& into, const AggState& from) {
+void agg_merge(AggregateFunc func, AggState& into, AggState&& from) {
+    if (func == AggregateFunc::CountDistinct) {
+        if (from.distinct && into.distinct) {
+            if (from.distinct->size() > into.distinct->size()) {
+                std::swap(from.distinct, into.distinct);
+            }
+            into.distinct->merge(*from.distinct);
+        } else if (from.distinct) {
+            into.distinct = std::move(from.distinct);
+        }
+        return;
+    }
     into.count += from.count;
     if (func == AggregateFunc::Sum || func == AggregateFunc::Avg) {
         into.sum.merge(from.sum);
@@ -220,6 +257,10 @@ Cell agg_finalize(AggregateFunc func, const AggState& s) {
     case AggregateFunc::Count:
         c.type = Type::Number;
         c.number = static_cast<double>(s.count);
+        return c;
+    case AggregateFunc::CountDistinct:
+        c.type = Type::Number;
+        c.number = s.distinct ? static_cast<double>(s.distinct->size()) : 0.0;
         return c;
     case AggregateFunc::Sum:
         if (s.count > 0) {

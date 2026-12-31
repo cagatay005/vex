@@ -146,7 +146,18 @@ std::string random_condition(std::mt19937& rng, int depth) {
 
 std::string random_query(std::mt19937& rng) {
     std::string where = rng() % 6 == 0 ? "" : " WHERE " + random_condition(rng, 0);
-    switch (rng() % 4) {
+    switch (rng() % 7) {
+    case 4:
+        return "SELECT s, COUNT(DISTINCT a) AS d, COUNT(DISTINCT n.x), COUNT(DISTINCT b * 0) "
+               "FROM 'd.jsonl'" + where + " GROUP BY s HAVING d > " + std::to_string(rng() % 9) +
+               " OR COUNT(*) < 20 OR s IS NULL ORDER BY s";
+    case 5: {
+        const char* tails[] = {"", " ORDER BY a, s DESC", " ORDER BY s, a LIMIT 7", " LIMIT 9"};
+        return "SELECT DISTINCT a, s, n.x > 2 AS big FROM 'd.jsonl'" + where + tails[rng() % 4];
+    }
+    case 6:
+        return "SELECT DISTINCT COUNT(DISTINCT s), MIN(b) > 5 FROM 'd.jsonl'" + where +
+               " GROUP BY a" + (rng() % 2 ? "" : " ORDER BY 1 DESC, 2 LIMIT 4");
     case 0:
         return "SELECT COUNT(*), COUNT(a), SUM(b), AVG(a), MIN(s), MAX(b), SUM(a * 2 + b) "
                "FROM 'd.jsonl'" + where;

@@ -8,8 +8,8 @@ namespace vex::query {
 
 // Grammar (keywords are case-insensitive):
 //
-//   query   := SELECT ('*' | item (',' item)*) FROM string [FORMAT ident] [SCHEMA string]
-//              [WHERE expr] [GROUP BY expr (',' expr)*]
+//   query   := SELECT [DISTINCT] ('*' | item (',' item)*) FROM string [FORMAT ident] [SCHEMA string]
+//              [WHERE expr] [GROUP BY expr (',' expr)*] [HAVING expr]
 //              [ORDER BY expr [ASC|DESC] (',' ...)*] [LIMIT integer]
 //   item    := expr [AS ident]
 //   expr    := or ; or := and (OR and)* ; and := not (AND not)*
@@ -19,13 +19,13 @@ namespace vex::query {
 //                   | IS [NOT] NULL]
 //   add     := mul (('+' | '-') mul)* ; mul := unary (('*' | '/') unary)*
 //   unary   := '-' unary | primary
-//   primary := number | string | TRUE | FALSE | NULL | path | agg '(' ('*' | expr) ')'
+//   primary := number | string | TRUE | FALSE | NULL | path | agg '(' ('*' | [DISTINCT] expr) ')'
 //              | '(' expr ')'
 //   path    := ident ('.' ident)*      -- use `backticks` for unusual keys
-//   agg     := COUNT | SUM | AVG | MIN | MAX
+//   agg     := COUNT | SUM | AVG | MIN | MAX      -- DISTINCT and * only with COUNT
 //
-// IN and BETWEEN are not reserved: they are recognized by position, so fields
-// with these names keep working.
+// IN, BETWEEN, HAVING and DISTINCT are not reserved: they are recognized by position,
+// so fields with these names keep working.
 //
 // Throws QueryError on syntax errors.
 Query parse(std::string_view text);

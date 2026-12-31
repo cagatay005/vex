@@ -51,6 +51,7 @@ public:
     Query query() {
         Query q;
         expect_keyword("SELECT");
+        q.distinct = accept_distinct();
         if (accept(TokenKind::Star)) {
             q.select_star = true;
         } else {
@@ -84,6 +85,10 @@ public:
             do {
                 q.group_by.push_back(expression());
             } while (accept(TokenKind::Comma));
+        }
+        if (peek_word("HAVING")) {
+            advance();
+            q.having = expression();
         }
         if (accept_keyword("ORDER")) {
             expect_keyword("BY");
@@ -388,6 +393,12 @@ private:
                                      first.offset);
                 }
             } else {
+                if (accept_distinct()) {
+                    if (func != AggregateFunc::Count) {
+                        throw QueryError("DISTINCT is only supported in COUNT", first.offset);
+                    }
+                    func = AggregateFunc::CountDistinct;
+                }
                 arg = expression();
             }
             expect(TokenKind::RParen, "')'");
@@ -436,6 +447,47 @@ private:
     // Words that are not reserved, so that fields may have these names.
     bool peek_word(std::string_view word, std::size_t ahead = 0) const {
         return peek(ahead).kind == TokenKind::Identifier && iequals(peek(ahead).text, word);
+    }
+
+    // DISTINCT, unless the token after it shows that it is a field of that name, as
+    // in `SELECT distinct, x`, `SELECT distinct FROM` or `SELECT distinct + 1`.
+    bool accept_distinct() {
+        if (!peek_word("DISTINCT")) {
+            return false;
+        }
+        const Token& next = peek(1);
+        switch (next.kind) {
+        case TokenKind::Identifier: // `distinct IN (...)` tests a field
+            if (peek_word("IN", 1) && peek(2).kind == TokenKind::LParen) {
+                return false;
+            }
+            break;
+        case TokenKind::Number:
+        case TokenKind::String:
+        case TokenKind::LParen:
+            break;
+        case TokenKind::Star:
+            if (peek(2).kind != TokenKind::Keyword || peek(2).text != "FROM") {
+                return false;
+            }
+            break;
+        case TokenKind::Keyword:
+            if (next.text == "NOT") {
+                // `distinct NOT LIKE ...` tests a field
+                if (peek_word("IN", 2) || peek_word("BETWEEN", 2) ||
+                    (peek(2).kind == TokenKind::Keyword &&
+                     (peek(2).text == "LIKE" || peek(2).text == "CONTAINS"))) {
+                    return false;
+                }
+            } else if (next.text != "TRUE" && next.text != "FALSE" && next.text != "NULL") {
+                return false;
+            }
+            break;
+        default:
+            return false;
+        }
+        advance();
+        return true;
     }
 
     bool accept_keyword(std::string_view word) {

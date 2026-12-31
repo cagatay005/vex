@@ -152,7 +152,7 @@ public:
             plan_.where = compile_row(*q_.where);
         }
 
-        plan_.aggregate = !q_.group_by.empty();
+        plan_.aggregate = !q_.group_by.empty() || q_.having != nullptr;
         for (const auto& item : q_.select) {
             plan_.aggregate = plan_.aggregate || query::contains_aggregate(*item.expr);
         }
@@ -160,7 +160,7 @@ public:
             plan_.aggregate = plan_.aggregate || query::contains_aggregate(*item.expr);
         }
         if (plan_.aggregate && q_.select_star) {
-            throw QueryError("SELECT * cannot be combined with GROUP BY or aggregates", 7);
+            throw QueryError("SELECT * cannot be combined with GROUP BY, HAVING or aggregates", 7);
         }
 
         for (const auto& key : q_.group_by) {
@@ -181,6 +181,14 @@ public:
             }
         }
         plan_.visible_columns = plan_.outputs.size();
+        if (q_.having) {
+            aliases_visible_ = true;
+            plan_.having = compile_post(*q_.having);
+            aliases_visible_ = false;
+        }
+        if (q_.distinct) {
+            plan_distinct();
+        }
 
         for (const auto& item : q_.order_by) {
             plan_.sort.push_back({resolve_order_column(*item.expr), item.descending});
@@ -190,6 +198,19 @@ public:
     }
 
 private:
+    void plan_distinct() {
+        if (plan_.aggregate) {
+            plan_.distinct = true; // compare the finished rows
+            return;
+        }
+        plan_.aggregate = true;
+        for (std::size_t i = 0; i < plan_.outputs.size(); ++i) {
+            plan_.group_keys.push_back(std::move(plan_.outputs[i]));
+            plan_.outputs[i] = make_node(Op::GroupKey);
+            plan_.outputs[i]->index = static_cast<int>(i);
+        }
+    }
+
     void add_star_columns() {
         if (plan_.format == SourceFormat::Binary) {
             for (const auto& f : plan_.schema.fields) {
@@ -224,6 +245,10 @@ private:
             if (select_texts_[i] == text) {
                 return i;
             }
+        }
+        if (q_.distinct) {
+            // A hidden column could differ between rows that count as equal.
+            throw QueryError("with SELECT DISTINCT, ORDER BY must use a selected column", e.offset);
         }
         plan_.outputs.push_back(compile_output(e));
         plan_.column_names.push_back(text);
@@ -299,6 +324,18 @@ private:
     // Aggregate output context: group keys and aggregates allowed, bare fields not.
     NodePtr compile_post(const Expr& e) { return compile(e, true); }
 
+    // HAVING may name a selected column: ... COUNT(*) AS n ... HAVING n > 10
+    const Expr* find_alias(const Expr& e) const {
+        if (aliases_visible_ && e.path.size() == 1) {
+            for (const auto& item : q_.select) {
+                if (item.alias == e.path[0]) {
+                    return item.expr.get();
+                }
+            }
+        }
+        return nullptr;
+    }
+
     NodePtr compile(const Expr& e, bool post) {
         if (post) {
             const std::string text = query::to_string(e);
@@ -315,6 +352,12 @@ private:
             return literal_node(e.literal);
         case ExprKind::Field:
             if (post) {
+                if (const Expr* selected = find_alias(e)) {
+                    aliases_visible_ = false; // names inside it are fields again
+                    NodePtr n = compile_post(*selected);
+                    aliases_visible_ = true;
+                    return n;
+                }
                 throw QueryError("field '" + e.field_name() +
                                      "' must appear in GROUP BY or inside an aggregate",
                                  e.offset);
@@ -456,6 +499,7 @@ private:
     Plan plan_;
     std::vector<std::string> group_texts_;
     std::vector<std::string> select_texts_;
+    bool aliases_visible_ = false; // while compiling HAVING
 };
 
 const char* op_symbol(Op op) {
@@ -599,6 +643,12 @@ std::string explain(const Plan& plan) {
         out += "\n";
         for (std::size_t i = 0; i < plan.aggs.size(); ++i) {
             out += "aggregate:  agg" + std::to_string(i) + "=" + plan.aggs[i].text + "\n";
+        }
+        if (plan.having) {
+            out += "having:     " + to_string(*plan.having) + "\n";
+        }
+        if (plan.distinct) {
+            out += "distinct:   drop repeated rows\n";
         }
     }
     for (std::size_t i = 0; i < plan.outputs.size(); ++i) {

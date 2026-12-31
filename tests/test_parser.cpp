@@ -68,6 +68,29 @@ TEST_CASE("parser: IN and BETWEEN") {
     CHECK(parse("SELECT a FROM 'x' WHERE " + nested).where != nullptr);
 }
 
+TEST_CASE("parser: DISTINCT and HAVING") {
+    const std::string text = "SELECT DISTINCT a, COUNT(DISTINCT b) FROM 'x' GROUP BY a HAVING (a > 1) "
+                             "ORDER BY a LIMIT 2";
+    CHECK_EQ(to_string(parse(text)), text);
+    CHECK(parse("select distinct * from 'x'").distinct);
+    CHECK(parse("select distinct (a + 1) from 'x'").distinct);
+    CHECK(parse("select distinct not a from 'x'").distinct);
+    CHECK_THROWS(parse_expression("SUM(DISTINCT a)"));
+    CHECK_THROWS(parse_expression("COUNT(DISTINCT *)"));
+    // Fields with these names still work.
+    for (const char* query : {"SELECT distinct FROM 'x'", "SELECT distinct, a FROM 'x'",
+                              "SELECT distinct * 2 FROM 'x'", "SELECT distinct AS d FROM 'x'",
+                              "SELECT distinct.a FROM 'x'", "SELECT distinct = 1 FROM 'x'",
+                              "SELECT distinct IN (1) FROM 'x'", "SELECT distinct NOT LIKE 'a' FROM 'x'",
+                              "SELECT COUNT(distinct) FROM 'x'", "SELECT distinct - 1 FROM 'x'",
+                              "SELECT having FROM 'x' WHERE having > 1 GROUP BY having"}) {
+        const Query q = parse(query);
+        CHECK(!q.distinct);
+        CHECK(q.having == nullptr);
+    }
+    CHECK(parse("SELECT distinct distinct FROM 'x'").distinct);
+}
+
 TEST_CASE("parser: field paths and aggregates") {
     auto e = parse_expression("http.request.status");
     CHECK(e->kind == ExprKind::Field);

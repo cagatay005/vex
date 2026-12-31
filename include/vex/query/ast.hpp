@@ -34,7 +34,7 @@ enum class BinaryOp {
     Like,     // SQL LIKE with % and _
 };
 
-enum class AggregateFunc { Count, Sum, Avg, Min, Max };
+enum class AggregateFunc { Count, Sum, Avg, Min, Max, CountDistinct };
 
 struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
@@ -82,12 +82,14 @@ struct OrderItem {
 
 struct Query {
     bool select_star = false;
+    bool distinct = false; // SELECT DISTINCT
     std::vector<SelectItem> select;
     std::string source;            // FROM 'path'
     std::string format;            // optional FORMAT name (lower-case)
     std::string schema;            // optional SCHEMA 'path' for binary sources
     ExprPtr where;                 // may be null
     std::vector<ExprPtr> group_by;
+    ExprPtr having; // may be null
     std::vector<OrderItem> order_by;
     std::optional<std::uint64_t> limit;
 };

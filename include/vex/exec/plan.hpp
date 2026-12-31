@@ -101,6 +101,10 @@ struct Plan {
     bool aggregate = false;
     std::vector<NodePtr> group_keys;
     std::vector<AggSpec> aggs;
+    NodePtr having; // filters aggregate rows; may be null
+    // Drop repeated aggregate rows. SELECT DISTINCT without aggregates is planned as
+    // GROUP BY over the selected columns instead and leaves this false.
+    bool distinct = false;
 
     std::vector<NodePtr> outputs; // visible columns first, then hidden sort columns
     std::vector<std::string> column_names;

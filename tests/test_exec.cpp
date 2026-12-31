@@ -67,6 +67,63 @@ TEST_CASE("exec: IN and BETWEEN") {
     (void)run_csv("SELECT ms FROM 'x.jsonl' WHERE " + nested, kLogs); // finishes: linear plan
 }
 
+TEST_CASE("exec: HAVING filters groups") {
+    for (const auto engine : {vex::exec::Engine::Row, vex::exec::Engine::Vector}) {
+        CHECK_EQ(run_csv("SELECT service, COUNT(*) AS n FROM 'x.jsonl' GROUP BY service "
+                         "HAVING COUNT(*) > 1",
+                         kLogs, engine),
+                 std::string("service,n\nauth,3\nbilling,2\n"));
+        // A selected alias, a group key and an aggregate that is not selected.
+        CHECK_EQ(run_csv("SELECT service, COUNT(*) AS n FROM 'x.jsonl' GROUP BY service "
+                         "HAVING n < 3 AND service != 'search' OR MAX(ms) = 120 ORDER BY n",
+                         kLogs, engine),
+                 std::string("service,n\nsearch,1\nbilling,2\n"));
+        CHECK_EQ(run_csv("SELECT service FROM 'x.jsonl' GROUP BY service HAVING COUNT(*) > 0 LIMIT 1",
+                         kLogs, engine),
+                 std::string("service\nauth\n"));
+        // Without GROUP BY there is one group, which HAVING can drop.
+        CHECK_EQ(run_csv("SELECT COUNT(*) FROM 'x.jsonl' HAVING COUNT(*) > 100", kLogs, engine),
+                 std::string("COUNT(*)\n"));
+        CHECK_EQ(run_csv("SELECT 1 FROM 'x.jsonl' HAVING COUNT(*) = 6", kLogs, engine),
+                 std::string("1\n1\n"));
+    }
+    // An alias that shadows a field: the aliased expression sees the field.
+    CHECK_EQ(run_csv("SELECT service, MAX(ms) AS ms FROM 'x.jsonl' GROUP BY service HAVING ms > 500",
+                     kLogs),
+             std::string("service,ms\nauth,1000\n"));
+    CHECK_EQ(plan_error_offset("SELECT service FROM 'x.jsonl' GROUP BY service HAVING ms > 5"),
+             std::size_t{54});
+    CHECK_EQ(plan_error_offset("SELECT * FROM 'x.jsonl' HAVING COUNT(*) > 5"), std::size_t{7});
+}
+
+TEST_CASE("exec: SELECT DISTINCT and COUNT(DISTINCT x)") {
+    for (const auto engine : {vex::exec::Engine::Row, vex::exec::Engine::Vector}) {
+        CHECK_EQ(run_csv("SELECT DISTINCT level FROM 'x.jsonl'", kLogs, engine),
+                 std::string("level\nINFO\nERROR\nWARN\n"));
+        CHECK_EQ(run_csv("SELECT DISTINCT level, service AS s FROM 'x.jsonl' ORDER BY s, 1 DESC LIMIT 3",
+                         kLogs, engine),
+                 std::string("level,s\nINFO,auth\nERROR,auth\nINFO,billing\n"));
+        CHECK_EQ(run_csv("SELECT DISTINCT * FROM 'x.log'", "b\na\nb\n", engine),
+                 std::string("_line\nb\na\n"));
+        // Counts 3, 2, 1 become two different answers to "more than one?".
+        CHECK_EQ(run_csv("SELECT DISTINCT COUNT(*) > 1 AS many FROM 'x.jsonl' GROUP BY service",
+                         kLogs, engine),
+                 std::string("many\ntrue\nfalse\n"));
+        // As in GROUP BY, the number 200 and the string "200" are different values.
+        CHECK_EQ(run_csv("SELECT COUNT(DISTINCT status), COUNT(DISTINCT service), "
+                         "COUNT(DISTINCT nope), COUNT(status) FROM 'x.jsonl'",
+                         kLogs, engine),
+                 std::string("COUNT(DISTINCT status),COUNT(DISTINCT service),"
+                             "COUNT(DISTINCT nope),COUNT(status)\n5,3,0,5\n"));
+        CHECK_EQ(run_csv("SELECT COUNT(DISTINCT v) FROM 'x.jsonl'",
+                         "{\"v\":1}\n{\"v\":1.0}\n{\"v\":-0}\n{\"v\":0}\n"
+                         "{\"v\":9007199254740993}\n{\"v\":9007199254740992}\n",
+                         engine, 2),
+                 std::string("COUNT(DISTINCT v)\n4\n"));
+    }
+    CHECK_EQ(plan_error_offset("SELECT DISTINCT level FROM 'x.jsonl' ORDER BY ms"), std::size_t{46});
+}
+
 TEST_CASE("exec: group by keeps first-seen order and orders on request") {
     CHECK_EQ(run_csv("SELECT service, COUNT(*) AS n FROM 'x.jsonl' GROUP BY service", kLogs),
              std::string("service,n\nauth,3\nbilling,2\nsearch,1\n"));

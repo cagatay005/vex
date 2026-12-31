@@ -10,7 +10,9 @@
 #include <cstring>
 #include <exception>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <unordered_set>
 
 namespace vex::exec {
 
@@ -37,7 +39,8 @@ void merge_partial(const Plan& plan, Partial& into, Partial&& from) {
                 into.aggs.emplace_back(plan.aggs.size());
             }
             for (std::size_t i = 0; i < plan.aggs.size(); ++i) {
-                agg_merge(plan.aggs[i].func, into.aggs[target][i], from.aggs[g][i]);
+                agg_merge(plan.aggs[i].func, into.aggs[target][i],
+                          std::move(from.aggs[g][i]));
             }
         }
         return;
@@ -75,6 +78,8 @@ std::vector<std::vector<Cell>> aggregate_rows(const Plan& plan, Partial& partial
     std::vector<Cell> agg_cells(plan.aggs.size());
     std::vector<Value> agg_values(plan.aggs.size());
     EvalContext ctx;
+    std::unordered_set<std::string> seen; // plan.distinct
+    std::string row_key;
     for (std::uint32_t g = 0; g < partial.groups.size(); ++g) {
         keys.clear();
         for (const auto& c : partial.groups.keys(g)) {
@@ -86,10 +91,22 @@ std::vector<std::vector<Cell>> aggregate_rows(const Plan& plan, Partial& partial
         }
         ctx.keys = keys.data();
         ctx.aggs = agg_values.data();
+        if (plan.having && !passes(*plan.having, ctx)) {
+            continue;
+        }
         std::vector<Cell> row;
         row.reserve(plan.outputs.size());
         for (const auto& output : plan.outputs) {
             row.push_back(Cell::from(eval(*output, ctx)));
+        }
+        if (plan.distinct) { // there are no hidden columns then
+            row_key.clear();
+            for (const auto& cell : row) {
+                append_key(cell.view(), row_key);
+            }
+            if (!seen.insert(row_key).second) {
+                continue;
+            }
         }
         rows.push_back(std::move(row));
         top.added();

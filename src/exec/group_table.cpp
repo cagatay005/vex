@@ -18,8 +18,14 @@ inline std::uint64_t mix(std::uint64_t x) noexcept {
     return x;
 }
 
-void serialize(const Value& v, std::string& out) {
-    out += static_cast<char>(v.type);
+constexpr char kWideNumber = 'W'; // tag of an integer beyond 2^53, unlike every Type
+
+} // namespace
+
+void append_key(const Value& v, std::string& out) {
+    // Distinct integers beyond 2^53 can share a double: those carry the exact value too.
+    const bool wide_number = v.type == Type::Number && v.wide != 0;
+    out += wide_number ? kWideNumber : static_cast<char>(v.type);
     switch (v.type) {
     case Type::Null:
         break;
@@ -31,10 +37,11 @@ void serialize(const Value& v, std::string& out) {
         char bytes[sizeof d];
         std::memcpy(bytes, &d, sizeof d);
         out.append(bytes, sizeof d);
-        // Distinct integers beyond 2^53 can share a double: add the exact value.
-        char wide[sizeof v.wide];
-        std::memcpy(wide, &v.wide, sizeof v.wide);
-        out.append(wide, sizeof v.wide);
+        if (wide_number) {
+            char wide[sizeof v.wide];
+            std::memcpy(wide, &v.wide, sizeof v.wide);
+            out.append(wide, sizeof v.wide);
+        }
         break;
     }
     case Type::String: {
@@ -47,8 +54,6 @@ void serialize(const Value& v, std::string& out) {
     }
     }
 }
-
-} // namespace
 
 std::uint64_t hash_bytes(const char* data, std::size_t size) noexcept {
     std::uint64_t h = 0x243F6A8885A308D3ULL ^ (size * kMul);
@@ -71,7 +76,7 @@ GroupTable::GroupTable() : slots_(64), mask_(63) {}
 std::uint32_t GroupTable::find_or_insert(const Value* keys, std::size_t count) {
     buffer_.clear();
     for (std::size_t i = 0; i < count; ++i) {
-        serialize(keys[i], buffer_);
+        append_key(keys[i], buffer_);
     }
     const std::uint64_t h = hash_bytes(buffer_.data(), buffer_.size());
     std::size_t pos = h & mask_;

@@ -4,7 +4,9 @@
 #include "vex/query/ast.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace vex::exec {
@@ -34,6 +36,7 @@ private:
 
 // Running state of one aggregate in one group.
 //  COUNT(*)  counts rows; COUNT(x) counts non-NULL x
+//  COUNT(DISTINCT x)  counts different non-NULL x, with the equality of GROUP BY
 //  SUM, AVG  use values convertible to numbers, ignore the rest; NULL if none
 //  MIN, MAX  numeric order if any numeric value was seen, else byte order of strings
 struct AggState {
@@ -45,6 +48,7 @@ struct AggState {
     bool has_string = false;
     std::string min_string;
     std::string max_string;
+    std::unique_ptr<std::unordered_set<std::string>> distinct; // keys from append_key
 };
 
 // COUNT(*) for one row.
@@ -52,7 +56,7 @@ inline void agg_count_row(AggState& s) noexcept { ++s.count; }
 
 void agg_update(AggregateFunc func, AggState& s, const Value& v);
 void agg_update_number(AggregateFunc func, AggState& s, const Num& x);
-void agg_merge(AggregateFunc func, AggState& into, const AggState& from);
+void agg_merge(AggregateFunc func, AggState& into, AggState&& from);
 Cell agg_finalize(AggregateFunc func, const AggState& s);
 
 } // namespace vex::exec

@@ -171,6 +171,7 @@ const char* binary_op_name(BinaryOp op) noexcept {
 const char* aggregate_name(AggregateFunc func) noexcept {
     switch (func) {
     case AggregateFunc::Count:
+    case AggregateFunc::CountDistinct:
         return "COUNT";
     case AggregateFunc::Sum:
         return "SUM";
@@ -267,6 +268,7 @@ std::string to_string(const Expr& expr) {
                to_string(*expr.rhs) + ")";
     case ExprKind::Aggregate:
         return std::string(aggregate_name(expr.func)) + "(" +
+               (expr.func == AggregateFunc::CountDistinct ? "DISTINCT " : "") +
                (expr.lhs ? to_string(*expr.lhs) : std::string("*")) + ")";
     case ExprKind::In: {
         std::string out = "(" + to_string(*expr.lhs) + " IN (";
@@ -297,7 +299,7 @@ std::string display_name(const SelectItem& item) {
 }
 
 std::string to_string(const Query& query) {
-    std::string out = "SELECT ";
+    std::string out = query.distinct ? "SELECT DISTINCT " : "SELECT ";
     if (query.select_star) {
         out += "*";
     }
@@ -325,6 +327,9 @@ std::string to_string(const Query& query) {
         for (std::size_t i = 0; i < query.group_by.size(); ++i) {
             out += (i > 0 ? ", " : "") + to_string(*query.group_by[i]);
         }
+    }
+    if (query.having) {
+        out += " HAVING " + to_string(*query.having);
     }
     if (!query.order_by.empty()) {
         out += " ORDER BY ";
